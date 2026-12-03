@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "isometron"
+version = "0.0.1"
+description = "Benchmark CLI for local LLMs: comparable, version-pinned results across hardware"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+authors = [{ name = "Isometron", email = "hello@isometron.dev" }]
+keywords = ["llm", "benchmark", "llama.cpp", "mlx", "local-ai", "inference"]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Benchmark",
+]
+dependencies = []
+
+[project.scripts]
+isometron = "isometron.cli:main"
+
+[project.urls]
+Homepage = "https://isometron.dev"
+Source = "https://github.com/isometron/cli"
+Issues = "https://github.com/isometron/cli/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/isometron"]
