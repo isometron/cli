@@ -1,0 +1,50 @@
+// Package cli implements the isometron command line.
+package cli
+
+import (
+	"flag"
+	"fmt"
+	"io"
+
+	"github.com/isometron/cli/internal/version"
+)
+
+const usage = `usage: isometron <command> [flags]
+
+Commands:
+  run       run the spec v0.1 benchmark
+  models    list the standard models
+  version   print the CLI and spec versions
+`
+
+// Main runs the CLI with args (without the program name) and returns the exit code.
+func Main(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "version":
+		return runVersion(rest, stdout, stderr)
+	case "run", "models":
+		fmt.Fprintf(stderr, "%s: not implemented yet\n", cmd)
+		return 1
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown command %q\n\n%s", cmd, usage)
+		return 2
+	}
+}
+
+func runVersion(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	fmt.Fprintf(stdout, "isometron %s (spec v%s)\n", version.Version, version.SpecVersion)
+	return 0
+}

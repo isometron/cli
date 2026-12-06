@@ -1,7 +1,9 @@
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-dist/
-build/
+# Build output
+/isometron
+/dist/
+
+# Benchmark results and local caches
+/isometron-results/
+
+# OS
 .DS_Store
