@@ -7,13 +7,19 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/isometron/cli/internal/bench"
 	"github.com/isometron/cli/internal/fit"
 	"github.com/isometron/cli/internal/hw"
 	"github.com/isometron/cli/internal/modelfiles"
 	"github.com/isometron/cli/internal/prompt"
+	"github.com/isometron/cli/internal/result"
 	"github.com/isometron/cli/internal/spec"
+	"github.com/isometron/cli/internal/summary"
 )
 
 // stdin and isInteractive are variables so tests can replace them.
@@ -62,7 +68,29 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	ctx := context.Background()
+	benchPath, err := bench.Find(o.llamaBench)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	build, err := bench.Probe(benchPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "llama.cpp %s (build %d, commit %s) at %s\n", build.Version, build.Number, build.Commit, benchPath)
+	if want := "b" + strconv.Itoa(build.Number); want != bench.PinnedBuild {
+		fmt.Fprintf(stdout, "Note: flagship results use llama.cpp %s; this is %s.\n", bench.PinnedBuild, want)
+	}
+	fmt.Fprintln(stdout)
+
+	// Ctrl-C stops the running llama-bench; finished models keep their result files.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	home, _ := os.UserHomeDir()
+
+	var rows []summary.Row
+	var notes []string
 	failed := false
 	for _, m := range models {
 		path, err := prepare(ctx, m, o.modelsDir, stdout)
@@ -71,13 +99,81 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 			failed = true
 			continue
 		}
-		fmt.Fprintf(stdout, "%s: ready (%s)\n", m.ID, path)
-		fmt.Fprintf(stdout, "%s: benchmarking not implemented yet\n", m.ID)
+
+		fmt.Fprintf(stdout, "%s: benchmarking at depths 0, 8K, 32K (this takes a few minutes)...\n", m.ID)
+		started := time.Now()
+		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", m.ID, err)
+			failed = true
+			continue
+		}
+		if ctx.Err() != nil {
+			fmt.Fprintf(stderr, "%s: interrupted; no result file written\n", m.ID)
+			failed = true
+			break
+		}
+
+		r := result.New(machine, m, build, observed, results, rawLog, home, started)
+		file, err := result.Write(r, o.out)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: writing result: %v\n", m.ID, err)
+			failed = true
+			continue
+		}
+		fmt.Fprintf(stdout, "%s: done in %s, saved %s\n", m.ID, time.Since(started).Round(time.Second), file)
+
+		for _, f := range r.Flags {
+			if f == result.FlagCPUFallback {
+				fmt.Fprint(stdout, cpuFallbackBox(m.ID, observed))
+			}
+		}
+		for _, w := range r.Warnings {
+			if w == result.WarnUnstable {
+				notes = append(notes, fmt.Sprintf("%s: unstable (a metric varied by more than 10%% across the 5 runs; close other apps and run again)", m.ID))
+			}
+		}
+		row := summary.Row{ModelID: m.ID, Results: results}
+		if observed != nil {
+			row.Backend = observed.Backend
+		}
+		rows = append(rows, row)
+	}
+
+	if len(rows) > 0 {
+		fmt.Fprintln(stdout)
+		fmt.Fprint(stdout, summary.Table(machine, build, rows))
+		for _, n := range notes {
+			fmt.Fprintln(stdout, "Warning: "+n)
+		}
+		fmt.Fprintf(stdout, "\nResults saved to %s\n", o.out)
 	}
 	if failed {
 		return 1
 	}
 	return 0
+}
+
+// cpuFallbackBox is the loud warning for a machine with a GPU that ran on the CPU.
+func cpuFallbackBox(modelID string, o *bench.Observed) string {
+	detail := fmt.Sprintf("backend %s, %d/%d layers on the GPU", o.Backend, o.LayersOffloaded, o.LayersTotal)
+	lines := []string{
+		"WARNING: " + modelID + " did not run fully on the GPU",
+		detail,
+		"This result is flagged cpu_fallback and won't be compared.",
+		"Check that llama.cpp was built with GPU support.",
+	}
+	width := 0
+	for _, l := range lines {
+		width = max(width, len(l))
+	}
+	var b strings.Builder
+	b.WriteString("+" + strings.Repeat("-", width+2) + "+\n")
+	for _, l := range lines {
+		fmt.Fprintf(&b, "| %-*s |\n", width, l)
+	}
+	b.WriteString("+" + strings.Repeat("-", width+2) + "+\n")
+	return b.String()
 }
 
 // selectModels resolves --models (or every model that fits), asking before

@@ -73,3 +73,20 @@ func TestRunSkipsModelThatDoesNotFit(t *testing.T) {
 		t.Errorf("exit code = %d, want 1 (nothing left to run)", code)
 	}
 }
+
+func TestRunChecksLlamaBenchBeforeDownloading(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin") // system tools only, no llama-bench
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")     // any download attempt fails fast
+	var out, errb bytes.Buffer
+	code := Main([]string{"run", "--models", "qwen3-4b", "--no-update-check"}, &out, &errb)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(errb.String(), "llama-bench not found") || !strings.Contains(errb.String(), "b13041") {
+		t.Errorf("stderr should say llama-bench is missing and name the pinned build: %q", errb.String())
+	}
+	if all := strings.ToLower(out.String() + errb.String()); strings.Contains(all, "downloading") {
+		t.Errorf("nothing should be downloaded without llama-bench:\n%s", all)
+	}
+}
