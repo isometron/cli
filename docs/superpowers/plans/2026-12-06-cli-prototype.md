@@ -232,8 +232,8 @@ Rules (the design leaves the margin to the builder; these are the values):
   - `func CheckDiskSpace(dir string, need int64) error` (uses `syscall.Statfs`).
 - `--models-dir` flag and `ISOMETRON_MODELS_DIR` (flag wins). `--models ID,ID` selects models; unknown IDs are an error listing valid IDs; requesting a model that doesn't fit asks `Model X likely won't fit (needs ~N GB, you have M GB usable). Continue? [y/N]`.
 
-- [ ] **Step 1: Failing tests** using an `httptest.Server` serving a 1 MiB file and a fake `spec.Model` with its real hash (set `CacheDir` via `XDG_CACHE_HOME` to `t.TempDir()`): `TestDownloadVerifies`; `TestDownloadResumesPartialFile` (pre-write the first 300 KiB to `.part`; server must receive `Range: bytes=307200-`; final hash matches); `TestDownloadHashMismatchLeavesNoFile`; `TestModelsDirHashMismatchIsRefused` (returns `*HashMismatchError`; file still exists afterwards); `TestVerifiedCacheSkipsRehash`; `TestInsufficientDiskSpace` (need > free → error mentions both sizes in GB).
-- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
+- [x] **Step 1: Failing tests** using an `httptest.Server` serving a 1 MiB file and a fake `spec.Model` with its real hash (set `CacheDir` via `XDG_CACHE_HOME` to `t.TempDir()`): `TestDownloadVerifies`; `TestDownloadResumesPartialFile` (pre-write the first 300 KiB to `.part`; server must receive `Range: bytes=307200-`; final hash matches); `TestDownloadHashMismatchLeavesNoFile`; `TestModelsDirHashMismatchIsRefused` (returns `*HashMismatchError`; file still exists afterwards); `TestVerifiedCacheSkipsRehash`; `TestInsufficientDiskSpace` (need > free → error mentions both sizes in GB).
+- [x] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Real check (Mac):** `go run . run --models qwen3-4b` downloads 2.50 GB, verifies, and a second run reports it cached without re-hashing.
 - [ ] **Step 6: Checkpoint (maintainer). Step 7: Commit** (`Download and verify pinned model files`).
 
