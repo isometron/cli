@@ -6,6 +6,11 @@ import (
 	"testing"
 )
 
+func init() {
+	stdin = strings.NewReader("")
+	isInteractive = func() bool { return false }
+}
+
 func TestVersionCommand(t *testing.T) {
 	var out, errb bytes.Buffer
 	code := Main([]string{"version"}, &out, &errb)
@@ -42,5 +47,29 @@ func TestModelsCommand(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output missing %q:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestRunUnknownModel(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	var out, errb bytes.Buffer
+	if code := Main([]string{"run", "--models", "nope"}, &out, &errb); code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(errb.String(), `unknown model "nope"`) || !strings.Contains(errb.String(), "qwen3-4b") {
+		t.Errorf("stderr should name the bad ID and list valid ones: %q", errb.String())
+	}
+}
+
+func TestRunSkipsModelThatDoesNotFit(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	var out, errb bytes.Buffer
+	code := Main([]string{"run", "--models", "gpt-oss-120b", "--no-update-check"}, &out, &errb)
+	all := out.String() + errb.String()
+	if !strings.Contains(all, "gpt-oss-120b likely won't fit") || !strings.Contains(all, "Skipping gpt-oss-120b") {
+		t.Errorf("output should warn and skip:\n%s", all)
+	}
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (nothing left to run)", code)
 	}
 }

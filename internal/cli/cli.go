@@ -5,10 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"text/tabwriter"
 
 	"github.com/isometron/cli/internal/fit"
 	"github.com/isometron/cli/internal/hw"
+	"github.com/isometron/cli/internal/modelfiles"
 	"github.com/isometron/cli/internal/spec"
 	"github.com/isometron/cli/internal/version"
 )
@@ -34,8 +36,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "models":
 		return runModels(rest, stdout, stderr)
 	case "run":
-		fmt.Fprintf(stderr, "%s: not implemented yet\n", cmd)
-		return 1
+		return runRun(rest, stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -58,6 +59,7 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 func runModels(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("models", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	modelsDir := fs.String("models-dir", os.Getenv("ISOMETRON_MODELS_DIR"), "folder with model files you already have (env ISOMETRON_MODELS_DIR)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -77,8 +79,15 @@ func runModels(args []string, stdout, stderr io.Writer) int {
 		if err == nil && fit.Fits(sm, usable) {
 			fits = "yes"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%.1f GB\t%s\t%s\n", sm.ID, sm.Name, float64(sm.GGUF.SizeBytes)/1e9, fits, "no")
+		fmt.Fprintf(tw, "%s\t%s\t%.1f GB\t%s\t%s\n", sm.ID, sm.Name, float64(sm.GGUF.SizeBytes)/1e9, fits, yesNo(modelfiles.IsCached(sm, *modelsDir)))
 	}
 	tw.Flush()
 	return 0
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
 }

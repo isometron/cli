@@ -209,3 +209,17 @@ func TestInsufficientDiskSpace(t *testing.T) {
 		t.Errorf("error %q should state needed and free space in GB", err)
 	}
 }
+
+func TestIsCachedOnlyForVerifiedFiles(t *testing.T) {
+	useTempCache(t)
+	fakeHF(t, testFile, nil)
+	if IsCached(testModel(), "") {
+		t.Error("nothing downloaded yet; IsCached should be false")
+	}
+	if _, err := Download(context.Background(), testModel(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !IsCached(testModel(), "") {
+		t.Error("verified download should be cached")
+	}
+}

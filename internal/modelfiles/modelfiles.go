@@ -101,3 +101,18 @@ func exists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.Mode().IsRegular()
 }
+
+// IsCached reports, without hashing, whether a previously verified copy of the
+// model's file exists in modelsDir or the cache.
+func IsCached(m spec.Model, modelsDir string) bool {
+	candidates := []string{filepath.Join(modelsCacheDir(), m.GGUF.File)}
+	if modelsDir != "" {
+		candidates = append([]string{filepath.Join(modelsDir, m.GGUF.File)}, candidates...)
+	}
+	for _, p := range candidates {
+		if exists(p) && remembered(p, m.GGUF.SHA256) {
+			return true
+		}
+	}
+	return false
+}
