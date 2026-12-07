@@ -27,6 +27,14 @@ go build -o isometron .
 ./isometron version
 ```
 
+## Update check
+
+Before a run, a release build asks GitHub whether a newer version exists. It makes two anonymous requests, `GET https://api.github.com/repos/isometron/cli/releases/latest` and that release's `metadata.json`, and sends nothing about you or your machine. It checks at most once a day (cached in `~/.cache/isometron/update.json`), gives up after 2 seconds, and never stops a run because it failed.
+
+If a newer version exists, you're asked whether to continue; scripts (no terminal, or `--yes`) continue automatically.
+
+Turn it off with `--no-update-check` or `ISOMETRON_NO_UPDATE_CHECK=1`.
+
 ## License
 
 [Apache-2.0](LICENSE)
