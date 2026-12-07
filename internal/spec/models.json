@@ -1,0 +1,131 @@
+{
+  "spec_version": "0.1",
+  "models": [
+    {
+      "id": "qwen3-4b",
+      "name": "Qwen3-4B-Instruct-2507",
+      "architecture": "dense",
+      "params_total": 4022468096,
+      "params_active": 4022468096,
+      "max_context": 262144,
+      "gguf": {
+        "repository": "bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF",
+        "revision": "ae44f08e1392f39c0e474af10c3ff8355c8b6688",
+        "file": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+        "size_bytes": 2497280736,
+        "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e",
+        "quantization": "Q4_K_M"
+      },
+      "mlx": {
+        "repository": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+        "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+        "size_bytes": 2263022417
+      }
+    },
+    {
+      "id": "qwen3.5-9b",
+      "name": "Qwen3.5-9B",
+      "architecture": "dense",
+      "params_total": 9653104368,
+      "params_active": 9653104368,
+      "max_context": 262144,
+      "gguf": {
+        "repository": "bartowski/Qwen_Qwen3.5-9B-GGUF",
+        "revision": "182be2fd6c7bc44887d88a91cb03ff009cc9f549",
+        "file": "Qwen_Qwen3.5-9B-Q4_K_M.gguf",
+        "size_bytes": 6169341984,
+        "sha256": "d784ce9eda1a5a7b51e8f705a9e6310844bf4f173654d115823c775fdea56d43",
+        "quantization": "Q4_K_M"
+      },
+      "mlx": {
+        "repository": "mlx-community/Qwen3.5-9B-4bit",
+        "revision": "8b2b98c00a6b4d291155e4890773ca8f769aee53",
+        "size_bytes": 5950221072
+      }
+    },
+    {
+      "id": "gpt-oss-20b",
+      "name": "gpt-oss-20b",
+      "architecture": "moe",
+      "params_total": 20914757184,
+      "params_active": 3600000000,
+      "max_context": 131072,
+      "gguf": {
+        "repository": "ggml-org/gpt-oss-20b-GGUF",
+        "revision": "41e8a94d15d62070b36cf4553a0250717ecf46b8",
+        "file": "gpt-oss-20b-MXFP4.gguf",
+        "size_bytes": 12109566624,
+        "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+        "quantization": "MXFP4"
+      },
+      "mlx": {
+        "repository": "mlx-community/gpt-oss-20b-MXFP4-Q8",
+        "revision": "773a7da77e569019bb0fd17a554b263738d669a3",
+        "size_bytes": 12076207568
+      }
+    },
+    {
+      "id": "qwen3.8-27b",
+      "name": "Qwen3.8-27B",
+      "architecture": "dense",
+      "params_total": 27781427952,
+      "params_active": 27781427952,
+      "max_context": 262144,
+      "gguf": {
+        "repository": "bartowski/Qwen3.8-27B-GGUF",
+        "revision": "87410e7b9a5c21e6ca70c0c9cc5237de909fe621",
+        "file": "Qwen3.8-27B-Q4_K_M.gguf",
+        "size_bytes": 17442399968,
+        "sha256": "880a52af8317974f7b4b064a6bc29ff49e188b91aa218e08eea3078b6b1cc673",
+        "quantization": "Q4_K_M"
+      },
+      "mlx": {
+        "repository": "mlx-community/Qwen3.8-27B-4bit",
+        "revision": "b935172e4bb5dcd0543774a34748fb92422e3027",
+        "size_bytes": 16054541349
+      }
+    },
+    {
+      "id": "gemma4-26b-a4b",
+      "name": "Gemma 4 26B-A4B",
+      "architecture": "moe",
+      "params_total": 25805936206,
+      "params_active": 3800000000,
+      "max_context": 262144,
+      "gguf": {
+        "repository": "bartowski/google_gemma-4-26B-A4B-it-GGUF",
+        "revision": "10f3b41bcf8d3047f4e136e7197ffc2dd1654c9d",
+        "file": "google_gemma-4-26B-A4B-it-Q4_K_M.gguf",
+        "size_bytes": 17035039872,
+        "sha256": "a07f72221e8e3f77455ab0d7f7652d01a9f63c262b954aa6932a53275a0e895a",
+        "quantization": "Q4_K_M"
+      },
+      "mlx": {
+        "repository": "mlx-community/gemma-4-26b-a4b-it-4bit",
+        "revision": "0d77464eeb233a2da68ebf9d7dc4edaac7db956d",
+        "size_bytes": 15341205776
+      }
+    },
+    {
+      "id": "gpt-oss-120b",
+      "name": "gpt-oss-120b",
+      "architecture": "moe",
+      "params_total": 116829156672,
+      "params_active": 5100000000,
+      "max_context": 131072,
+      "gguf": {
+        "repository": "ggml-org/gpt-oss-120b-GGUF",
+        "revision": "f59990363fbbb67f01bce03e5e7bf0929e3e320b",
+        "file": "gpt-oss-120b-MXFP4.gguf",
+        "size_bytes": 63387346208,
+        "sha256": "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d",
+        "quantization": "MXFP4"
+      },
+      "mlx": {
+        "repository": "mlx-community/gpt-oss-120b-MXFP4-Q8",
+        "revision": "81e5ac3ad0af6efb1298a8e8c7a10ed2990c137b",
+        "size_bytes": 63386948506
+      }
+    }
+  ]
+}

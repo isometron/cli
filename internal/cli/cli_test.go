@@ -27,3 +27,18 @@ func TestUnknownCommand(t *testing.T) {
 		t.Errorf("stderr = %q, want it to contain %q", errb.String(), "usage: isometron")
 	}
 }
+
+func TestModelsCommand(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := Main([]string{"models"}, &out, &errb); code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %q)", code, errb.String())
+	}
+	for _, want := range []string{
+		"qwen3-4b", "qwen3.5-9b", "gpt-oss-20b", "qwen3.8-27b", "gemma4-26b-a4b", "gpt-oss-120b",
+		"Qwen3-4B-Instruct-2507", "2.5 GB", "63.4 GB",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, out.String())
+		}
+	}
+}

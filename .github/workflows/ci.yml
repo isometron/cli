@@ -18,6 +18,15 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  models-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Embedded models.json matches the methodology repo
+        run: |
+          curl -sfL https://raw.githubusercontent.com/isometron/methodology/main/spec/v0.1/models.json \
+            | diff - internal/spec/models.json
+
   cross-build:
     runs-on: ubuntu-latest
     strategy:

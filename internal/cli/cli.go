@@ -5,7 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"text/tabwriter"
 
+	"github.com/isometron/cli/internal/spec"
 	"github.com/isometron/cli/internal/version"
 )
 
@@ -27,7 +29,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "version":
 		return runVersion(rest, stdout, stderr)
-	case "run", "models":
+	case "models":
+		return runModels(rest, stdout, stderr)
+	case "run":
 		fmt.Fprintf(stderr, "%s: not implemented yet\n", cmd)
 		return 1
 	case "help", "-h", "--help":
@@ -46,5 +50,21 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fmt.Fprintf(stdout, "isometron %s (spec v%s)\n", version.Version, version.SpecVersion)
+	return 0
+}
+
+func runModels(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("models", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	fmt.Fprintf(stdout, "Standard models (spec v%s):\n\n", spec.Version)
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tNAME\tSIZE")
+	for _, m := range spec.Models() {
+		fmt.Fprintf(tw, "%s\t%s\t%.1f GB\n", m.ID, m.Name, float64(m.GGUF.SizeBytes)/1e9)
+	}
+	tw.Flush()
 	return 0
 }
