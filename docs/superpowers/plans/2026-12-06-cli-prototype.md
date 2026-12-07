@@ -303,7 +303,7 @@ Rules (the design leaves the margin to the builder; these are the values):
 - [x] **Step 1: Failing test** `TestTableFormat`: header `Apple M4 (16 GB) · llama.cpp 1.1.1-dev b13034 (Metal) · spec v0.1`; a row with PP `612.4 ± 3.9` formats as `612 ± 4`; a `did_not_fit` depth prints `did not fit`; depth labels `0`, `8K`, `32K`.
 - [x] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [x] **Step 5: First real benchmark (maintainer, Mac):** `go run . run --models qwen3-4b,qwen3.5-9b --llama-bench <pinned build>/llama-bench`. Expected: both models measured at 0/8K/32K (or `did not fit` at 32K), two result files, and `uvx check-jsonschema --schemafile <methodology schema> isometron-results/*.json` passes. Compare one depth by hand with `llama-bench` run directly with the same flags; medians must agree within run-to-run noise.
-- [ ] **Step 6: Checkpoint (maintainer):** review the numbers and a result file together. **Step 7: Commit** (`Run the full benchmark with a summary table`).
+- [x] **Step 6: Checkpoint (maintainer):** review the numbers and a result file together. **Step 7: Commit** (`Run the full benchmark with a summary table`).
 
 ---
 
