@@ -1,5 +1,6 @@
 # Build output
 /isometron
+/main
 /dist/
 
 # Benchmark results and local caches
