@@ -307,25 +307,30 @@ Rules (the design leaves the margin to the builder; these are the values):
 
 ---
 
-### Task 10: Update check and prompts
+### Task 10: Update check, prompts, run progress and build-mismatch warning
+
+Added after the first real run (Task 9): a model can spend over an hour showing only "benchmarking…", and a llama-bench found on PATH (e.g. Homebrew's build 12359) was used instead of the pinned build with only a one-line note.
 
 **Files:**
-- Create: `internal/update/update.go`, `internal/update/update_test.go`, `internal/prompt/prompt.go`, `internal/prompt/prompt_test.go`
-- Modify: `internal/cli/cli.go`
+- Create: `internal/update/update.go`, `internal/update/update_test.go` (`internal/prompt` already exists from Task 6)
+- Modify: `internal/cli/cli.go`, `internal/cli/run.go`, `internal/bench/bench.go`
 
 **Interfaces:**
 - Produces:
   - `func update.Check(ctx context.Context, current string, apiBase string, cacheDir string, now time.Time) (*update.Notice, error)` with `type Notice struct { Latest, LatestSpec, URL string }`; `nil` when up to date. Reads `GET {apiBase}/repos/isometron/cli/releases/latest`, then that release's `metadata.json` asset (`{"cli_version","spec_version"}`). Two-second timeout; result cached in `cacheDir/update.json` for 24 hours; every error returns `nil, nil` (silent). Skipped when `current == "dev"`.
   - `func prompt.Confirm(in io.Reader, out io.Writer, question string, interactive, assumeYes bool, defaultYes bool) bool` — non-interactive or `--yes` returns the default without reading input.
   - Interactive = stdin is a terminal (`os.Stdin.Stat()` has `ModeCharDevice`).
+  - **Run progress:** `bench.RunModel` takes a final `progress func(depth int, done *DepthResult)` argument (nil allowed), called with `done == nil` when a depth starts and with its result when it ends. `run` prints one line per event, e.g. `qwen3-4b: depth 32K started (14:05)` and `qwen3-4b: depth 32K done in 24m10s: PP 210 ± 2, TG 28.4 ± 0.1` (or `did not fit` / `error: …`), plus once per model a rough note that 32K takes the longest.
+  - **Build mismatch:** when the probed build isn't `bench.PinnedBuild`, `run` prints a boxed warning before any download, then asks `Continue with llama.cpp b{N} anyway? [y/N]` (default no). Non-interactive or `--yes` takes the default and stops with exit 1, naming `--llama-bench` and the pinned build's download page.
 
 Messages (exact):
+- Build mismatch box: `WARNING: this is llama.cpp b{N}; spec v0.1 flagship results use {PinnedBuild}.` / `Results from different builds may not be comparable.` / `Install {PinnedBuild} from {releasesURL} and pass --llama-bench PATH.`
 - `This CLI is out of date: you have v{current}, and v{latest} is available.`
 - `Download: {url}`
 - When `LatestSpec != spec.Version`: `The new version uses spec v{LatestSpec}. Results from v{spec.Version} won't be compared with v{LatestSpec} results.`
 - `Continue with v{current} anyway? [y/N]` (non-interactive: print the warning, then `Continuing (non-interactive).`)
 
-- [ ] **Step 1: Failing tests** with an `httptest.Server`: newer version → notice; same version → nil; server timeout (sleep 3 s) → nil within ~2 s; cached result within 24 h → no HTTP request; different spec version → `LatestSpec` set; `ISOMETRON_NO_UPDATE_CHECK=1` and `--no-update-check` skip the request. `prompt.Confirm` tests for interactive `y`, interactive empty (default), and non-interactive.
+- [ ] **Step 1: Failing tests** with an `httptest.Server`: newer version → notice; same version → nil; server timeout (sleep 3 s) → nil within ~2 s; cached result within 24 h → no HTTP request; different spec version → `LatestSpec` set; `ISOMETRON_NO_UPDATE_CHECK=1` and `--no-update-check` skip the request. `prompt.Confirm` tests for interactive `y`, interactive empty (default), and non-interactive. `TestRunModelReportsProgress` (fake llama-bench: 6 events in order 0 start, 0 done, 8K start, …; a depth skipped for max context reports only its done event). `TestRunStopsOnUnpinnedBuild` (fake llama-bench reporting build 12359, non-interactive: warning printed, exit 1, nothing downloaded).
 - [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: README:** add an "Update check" note: what it requests, that it sends nothing about the user, and how to turn it off.
 - [ ] **Step 6: Checkpoint (maintainer). Step 7: Commit** (`Warn when a newer CLI exists`).
