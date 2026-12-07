@@ -19,7 +19,8 @@ import (
 // scripts/llama-cpp-version (a test checks this).
 const PinnedBuild = "b13041"
 
-const releasesURL = "https://github.com/ggml-org/llama.cpp/releases/tag/" + PinnedBuild
+// ReleasesURL is the download page for the pinned build.
+const ReleasesURL = "https://github.com/ggml-org/llama.cpp/releases/tag/" + PinnedBuild
 
 // Find returns the llama-bench to use: explicit if given, else the one on PATH.
 func Find(explicit string) (string, error) {
@@ -32,7 +33,7 @@ func Find(explicit string) (string, error) {
 	}
 	p, err := exec.LookPath("llama-bench")
 	if err != nil {
-		return "", fmt.Errorf("llama-bench not found. Install llama.cpp build %s from %s, then put llama-bench on your PATH or pass --llama-bench PATH", PinnedBuild, releasesURL)
+		return "", fmt.Errorf("llama-bench not found. Install llama.cpp build %s from %s, then put llama-bench on your PATH or pass --llama-bench PATH", PinnedBuild, ReleasesURL)
 	}
 	return p, nil
 }
@@ -50,7 +51,7 @@ var versionRe = regexp.MustCompile(`version: (\S+) \(build (\d+), commit ([0-9a-
 func Probe(path string) (Build, error) {
 	help, _ := exec.Command(path, "--help").CombinedOutput()
 	if !strings.Contains(string(help), "--n-depth") {
-		return Build{}, fmt.Errorf("%s is too old: it has no -d/--n-depth option. Install llama.cpp build %s from %s", path, PinnedBuild, releasesURL)
+		return Build{}, fmt.Errorf("%s is too old: it has no -d/--n-depth option. Install llama.cpp build %s from %s", path, PinnedBuild, ReleasesURL)
 	}
 	out, _ := exec.Command(path, "--version").CombinedOutput()
 	m := versionRe.FindStringSubmatch(string(out))
@@ -70,15 +71,29 @@ type DepthResult struct {
 	PP, TG *Metric
 }
 
+// Progress is called with done == nil when a depth starts running, and with its
+// result when the depth ends. A depth skipped without running (beyond the
+// model's max context) reports only its result.
+type Progress func(depth int, done *DepthResult)
+
 // RunModel runs llama-bench once per spec depth. observed is nil when no depth
 // ran successfully. rawLog holds each command and its full stderr. err is only
-// for failures that prevent running at all.
-func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int) (results []DepthResult, observed *Observed, rawLog string, err error) {
+// for failures that prevent running at all. progress may be nil.
+func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, progress Progress) (results []DepthResult, observed *Observed, rawLog string, err error) {
 	var raw strings.Builder
+	report := func(r DepthResult) {
+		results = append(results, r)
+		if progress != nil {
+			progress(r.Depth, &r)
+		}
+	}
 	for _, depth := range spec.Depths {
 		if depth+spec.PromptTokens+spec.GenTokens > maxContext {
-			results = append(results, DepthResult{Depth: depth, Status: "did_not_fit", Reason: "exceeds model max context"})
+			report(DepthResult{Depth: depth, Status: "did_not_fit", Reason: "exceeds model max context"})
 			continue
+		}
+		if progress != nil {
+			progress(depth, nil)
 		}
 		args := spec.BenchArgs(modelPath, depth)
 		fmt.Fprintf(&raw, "=== llama-bench %s\n", strings.Join(args, " "))
@@ -94,19 +109,19 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int) 
 		case runErr != nil && !errors.As(runErr, &exitErr):
 			return nil, nil, raw.String(), fmt.Errorf("running llama-bench: %w", runErr)
 		case runErr != nil && IsOutOfMemory(stderr.String()):
-			results = append(results, DepthResult{Depth: depth, Status: "did_not_fit", Reason: "out of memory"})
+			report(DepthResult{Depth: depth, Status: "did_not_fit", Reason: "out of memory"})
 			continue
 		case runErr != nil:
-			results = append(results, DepthResult{Depth: depth, Status: "error", Reason: fmt.Sprintf("llama-bench exited with status %d", exitErr.ExitCode())})
+			report(DepthResult{Depth: depth, Status: "error", Reason: fmt.Sprintf("llama-bench exited with status %d", exitErr.ExitCode())})
 			continue
 		}
 
 		pp, tg, settings, perr := ParseBenchJSON(stdout.Bytes())
 		if perr != nil {
-			results = append(results, DepthResult{Depth: depth, Status: "error", Reason: perr.Error()})
+			report(DepthResult{Depth: depth, Status: "error", Reason: perr.Error()})
 			continue
 		}
-		results = append(results, DepthResult{Depth: depth, Status: "ok", PP: &pp, TG: &tg})
+		report(DepthResult{Depth: depth, Status: "ok", PP: &pp, TG: &tg})
 		if observed == nil {
 			fromLog := ParseLog(stderr.String())
 			settings.LayersOffloaded, settings.LayersTotal = fromLog.LayersOffloaded, fromLog.LayersTotal

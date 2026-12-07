@@ -55,8 +55,8 @@ func TestFormatMetric(t *testing.T) {
 		{35.84, 0.12, "35.8 ± 0.1"},
 		{9.96, 1.05, "10.0 ± 1.1"},
 	} {
-		if got := formatMetric(&bench.Metric{MedianTPS: tt.median, StddevTPS: tt.sd}); got != tt.want {
-			t.Errorf("formatMetric(%v, %v) = %q, want %q", tt.median, tt.sd, got, tt.want)
+		if got := FormatMetric(&bench.Metric{MedianTPS: tt.median, StddevTPS: tt.sd}); got != tt.want {
+			t.Errorf("FormatMetric(%v, %v) = %q, want %q", tt.median, tt.sd, got, tt.want)
 		}
 	}
 }

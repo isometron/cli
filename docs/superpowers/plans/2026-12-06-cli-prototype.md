@@ -330,9 +330,9 @@ Messages (exact):
 - When `LatestSpec != spec.Version`: `The new version uses spec v{LatestSpec}. Results from v{spec.Version} won't be compared with v{LatestSpec} results.`
 - `Continue with v{current} anyway? [y/N]` (non-interactive: print the warning, then `Continuing (non-interactive).`)
 
-- [ ] **Step 1: Failing tests** with an `httptest.Server`: newer version → notice; same version → nil; server timeout (sleep 3 s) → nil within ~2 s; cached result within 24 h → no HTTP request; different spec version → `LatestSpec` set; `ISOMETRON_NO_UPDATE_CHECK=1` and `--no-update-check` skip the request. `prompt.Confirm` tests for interactive `y`, interactive empty (default), and non-interactive. `TestRunModelReportsProgress` (fake llama-bench: 6 events in order 0 start, 0 done, 8K start, …; a depth skipped for max context reports only its done event). `TestRunStopsOnUnpinnedBuild` (fake llama-bench reporting build 12359, non-interactive: warning printed, exit 1, nothing downloaded).
-- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
-- [ ] **Step 5: README:** add an "Update check" note: what it requests, that it sends nothing about the user, and how to turn it off.
+- [x] **Step 1: Failing tests** with an `httptest.Server`: newer version → notice; same version → nil; server timeout (sleep 3 s) → nil within ~2 s; cached result within 24 h → no HTTP request; different spec version → `LatestSpec` set; `ISOMETRON_NO_UPDATE_CHECK=1` and `--no-update-check` skip the request. `prompt.Confirm` tests for interactive `y`, interactive empty (default), and non-interactive. `TestRunModelReportsProgress` (fake llama-bench: 6 events in order 0 start, 0 done, 8K start, …; a depth skipped for max context reports only its done event). `TestRunStopsOnUnpinnedBuild` (fake llama-bench reporting build 12359, non-interactive: warning printed, exit 1, nothing downloaded).
+- [x] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
+- [x] **Step 5: README:** add an "Update check" note: what it requests, that it sends nothing about the user, and how to turn it off.
 - [ ] **Step 6: Checkpoint (maintainer). Step 7: Commit** (`Warn when a newer CLI exists`).
 
 ---

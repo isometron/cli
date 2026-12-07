@@ -43,11 +43,11 @@ func Table(machine hw.Machine, build bench.Build, rows []Row) string {
 		for _, d := range r.Results {
 			switch d.Status {
 			case "ok":
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.ModelID, depthLabel(d.Depth), formatMetric(d.PP), formatMetric(d.TG))
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.ModelID, DepthLabel(d.Depth), FormatMetric(d.PP), FormatMetric(d.TG))
 			case "did_not_fit":
-				fmt.Fprintf(tw, "%s\t%s\tdid not fit\n", r.ModelID, depthLabel(d.Depth))
+				fmt.Fprintf(tw, "%s\t%s\tdid not fit\n", r.ModelID, DepthLabel(d.Depth))
 			default:
-				fmt.Fprintf(tw, "%s\t%s\terror: %s\n", r.ModelID, depthLabel(d.Depth), d.Reason)
+				fmt.Fprintf(tw, "%s\t%s\terror: %s\n", r.ModelID, DepthLabel(d.Depth), d.Reason)
 			}
 		}
 	}
@@ -55,17 +55,17 @@ func Table(machine hw.Machine, build bench.Build, rows []Row) string {
 	return b.String()
 }
 
-// depthLabel shows 8192 as "8K" and 32768 as "32K".
-func depthLabel(depth int) string {
+// DepthLabel shows 8192 as "8K" and 32768 as "32K".
+func DepthLabel(depth int) string {
 	if depth >= 1024 && depth%1024 == 0 {
 		return fmt.Sprintf("%dK", depth/1024)
 	}
 	return fmt.Sprint(depth)
 }
 
-// formatMetric shows "median ± stddev": whole numbers from 100 tok/s up,
+// FormatMetric shows "median ± stddev": whole numbers from 100 tok/s up,
 // one decimal below that.
-func formatMetric(m *bench.Metric) string {
+func FormatMetric(m *bench.Metric) string {
 	if m == nil {
 		return "-"
 	}

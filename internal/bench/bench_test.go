@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -148,7 +149,7 @@ func TestPinnedBuildMatchesScript(t *testing.T) {
 func TestRunModelOK(t *testing.T) {
 	dir, _ := filepath.Abs("testdata")
 	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/ok.json"; cat "`+dir+`/ok.log" >&2`)
-	results, obs, raw, err := RunModel(context.Background(), bin, "/m.gguf", 262144)
+	results, obs, raw, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +173,7 @@ func TestMaxContextPrecheck(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "called")
 	dir, _ := filepath.Abs("testdata")
 	bin := fakeBench(t, fakeHelp+`echo "$@" >> "`+marker+`"; cat "`+dir+`/ok.json"`)
-	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 8192)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 8192, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestMaxContextPrecheck(t *testing.T) {
 func TestRunModelOutOfMemoryIsDidNotFit(t *testing.T) {
 	dir, _ := filepath.Abs("testdata")
 	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/oom.log" >&2; exit 1`)
-	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +207,7 @@ func TestRunModelOutOfMemoryIsDidNotFit(t *testing.T) {
 
 func TestNonOOMFailureIsError(t *testing.T) {
 	bin := fakeBench(t, fakeHelp+`echo "error: failed to load model" >&2; exit 3`)
-	results, obs, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144)
+	results, obs, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,5 +218,32 @@ func TestNonOOMFailureIsError(t *testing.T) {
 		if r.Status != "error" || !strings.Contains(r.Reason, "exited with status 3") {
 			t.Errorf("depth %d = %+v, want error naming exit status 3", r.Depth, r)
 		}
+	}
+}
+
+func TestRunModelReportsProgress(t *testing.T) {
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/ok.json"`)
+	var events []string
+	progress := func(depth int, done *DepthResult) {
+		if done == nil {
+			events = append(events, fmt.Sprintf("%d start", depth))
+		} else {
+			events = append(events, fmt.Sprintf("%d %s", depth, done.Status))
+		}
+	}
+	if _, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, progress); err != nil {
+		t.Fatal(err)
+	}
+	want := "0 start,0 ok,8192 start,8192 ok,32768 start,32768 ok"
+	if got := strings.Join(events, ","); got != want {
+		t.Errorf("events = %s, want %s", got, want)
+	}
+
+	events = nil
+	RunModel(context.Background(), bin, "/m.gguf", 8192, progress)
+	want = "0 start,0 ok,8192 did_not_fit,32768 did_not_fit"
+	if got := strings.Join(events, ","); got != want {
+		t.Errorf("with max context 8192: events = %s, want %s (skipped depths report only their result)", got, want)
 	}
 }

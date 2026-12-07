@@ -1,0 +1,145 @@
+package cli
+
+import (
+	"bytes"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/isometron/cli/internal/bench"
+	"github.com/isometron/cli/internal/version"
+)
+
+// fakeLlamaBench writes a llama-bench stand-in that reports the given build.
+func fakeLlamaBench(t *testing.T, build int) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "llama-bench")
+	script := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--help" ]; then echo "  -d, --n-depth <n>"; exit 0; fi
+if [ "$1" = "--version" ]; then echo "version: 1.0.0 (build %d, commit b1b770d90)" >&2; exit 0; fi
+exit 1
+`, build)
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func noNetwork(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1") // any download attempt fails fast
+}
+
+func TestRunStopsOnUnpinnedBuild(t *testing.T) {
+	noNetwork(t)
+	var out, errb bytes.Buffer
+	code := Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 12359)}, &out, &errb)
+	all := out.String() + errb.String()
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	for _, want := range []string{"WARNING: this is llama.cpp b12359; spec v0.1 flagship results use b13041.", "--llama-bench", "releases/tag/b13041"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("output lacks %q:\n%s", want, all)
+		}
+	}
+	if strings.Contains(strings.ToLower(all), "downloading") {
+		t.Errorf("nothing should be downloaded after refusing the build:\n%s", all)
+	}
+}
+
+func TestRunAcceptsPinnedBuild(t *testing.T) {
+	noNetwork(t)
+	var out, errb bytes.Buffer
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	if all := out.String() + errb.String(); strings.Contains(all, "WARNING") {
+		t.Errorf("pinned build should not warn:\n%s", all)
+	}
+}
+
+// fakeReleases serves a latest release v0.2.0 and counts requests.
+func fakeReleases(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	var calls atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if strings.HasSuffix(r.URL.Path, "metadata.json") {
+			fmt.Fprint(w, `{"cli_version":"0.2.0","spec_version":"0.2"}`)
+			return
+		}
+		fmt.Fprintf(w, `{"tag_name":"v0.2.0","html_url":"https://github.com/isometron/cli/releases/tag/v0.2.0","assets":[{"name":"metadata.json","browser_download_url":"%s/metadata.json"}]}`, srv.URL)
+	}))
+	t.Cleanup(srv.Close)
+
+	oldBase, oldVersion := updateAPIBase, version.Version
+	updateAPIBase, version.Version = srv.URL, "0.1.0"
+	t.Cleanup(func() { updateAPIBase, version.Version = oldBase, oldVersion })
+	return &calls
+}
+
+func TestUpdateNotice(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	calls := fakeReleases(t)
+	var out, errb bytes.Buffer
+	Main([]string{"run", "--models", "nope"}, &out, &errb)
+	if calls.Load() == 0 {
+		t.Fatal("expected an update check")
+	}
+	for _, want := range []string{
+		"This CLI is out of date: you have v0.1.0, and v0.2.0 is available.",
+		"Download: https://github.com/isometron/cli/releases/tag/v0.2.0",
+		"The new version uses spec v0.2. Results from v0.1 won't be compared with v0.2 results.",
+		"Continuing (non-interactive).",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("stdout lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestUpdateCheckCanBeTurnedOff(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T) []string{
+		"flag": func(t *testing.T) []string { return []string{"--no-update-check"} },
+		"env": func(t *testing.T) []string {
+			t.Setenv("ISOMETRON_NO_UPDATE_CHECK", "1")
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			calls := fakeReleases(t)
+			args := append([]string{"run", "--models", "nope"}, setup(t)...)
+			var out, errb bytes.Buffer
+			Main(args, &out, &errb)
+			if n := calls.Load(); n != 0 {
+				t.Errorf("made %d update requests, want 0", n)
+			}
+		})
+	}
+}
+
+func TestProgressLines(t *testing.T) {
+	at := time.Date(2026, 12, 7, 14, 5, 0, 0, time.Local)
+	if got, want := progressLine("qwen3-4b", 32768, nil, at, 0), "qwen3-4b: depth 32K started (14:05)"; got != want {
+		t.Errorf("start = %q, want %q", got, want)
+	}
+	ok := &bench.DepthResult{Depth: 32768, Status: "ok", PP: &bench.Metric{MedianTPS: 210.2, StddevTPS: 2.1}, TG: &bench.Metric{MedianTPS: 28.44, StddevTPS: 0.12}}
+	if got, want := progressLine("qwen3-4b", 32768, ok, at, 24*time.Minute+10*time.Second), "qwen3-4b: depth 32K done in 24m10s: PP 210 ± 2, TG 28.4 ± 0.1"; got != want {
+		t.Errorf("done = %q, want %q", got, want)
+	}
+	dnf := &bench.DepthResult{Depth: 8192, Status: "did_not_fit", Reason: "out of memory"}
+	if got, want := progressLine("qwen3-4b", 8192, dnf, at, 3*time.Second), "qwen3-4b: depth 8K did not fit (out of memory)"; got != want {
+		t.Errorf("did not fit = %q, want %q", got, want)
+	}
+	failed := &bench.DepthResult{Depth: 0, Status: "error", Reason: "llama-bench exited with status 3"}
+	if got, want := progressLine("qwen3-4b", 0, failed, at, 3*time.Second), "qwen3-4b: depth 0 error: llama-bench exited with status 3"; got != want {
+		t.Errorf("error = %q, want %q", got, want)
+	}
+}

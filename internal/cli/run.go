@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/isometron/cli/internal/bench"
 	"github.com/isometron/cli/internal/fit"
@@ -20,6 +21,8 @@ import (
 	"github.com/isometron/cli/internal/result"
 	"github.com/isometron/cli/internal/spec"
 	"github.com/isometron/cli/internal/summary"
+	"github.com/isometron/cli/internal/update"
+	"github.com/isometron/cli/internal/version"
 )
 
 // stdin and isInteractive are variables so tests can replace them.
@@ -51,6 +54,10 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	if !o.noUpdateCheck && !checkForUpdate(o, stdout) {
+		return 1
+	}
+
 	machine, err := hw.Detect()
 	if err != nil {
 		fmt.Fprintf(stderr, "Could not detect this machine: %v\n", err)
@@ -79,8 +86,8 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "llama.cpp %s (build %d, commit %s) at %s\n", build.Version, build.Number, build.Commit, benchPath)
-	if want := "b" + strconv.Itoa(build.Number); want != bench.PinnedBuild {
-		fmt.Fprintf(stdout, "Note: flagship results use llama.cpp %s; this is %s.\n", bench.PinnedBuild, want)
+	if !acceptBuild(o, build, stdout, stderr) {
+		return 1
 	}
 	fmt.Fprintln(stdout)
 
@@ -100,9 +107,17 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 
-		fmt.Fprintf(stdout, "%s: benchmarking at depths 0, 8K, 32K (this takes a few minutes)...\n", m.ID)
+		fmt.Fprintf(stdout, "%s: benchmarking at depths 0, 8K, 32K. 32K takes the longest (up to an hour for larger models).\n", m.ID)
 		started := time.Now()
-		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext)
+		var depthStarted time.Time
+		progress := func(depth int, done *bench.DepthResult) {
+			now := time.Now()
+			if done == nil {
+				depthStarted = now
+			}
+			fmt.Fprintln(stdout, progressLine(m.ID, depth, done, now, now.Sub(depthStarted)))
+		}
+		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, progress)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", m.ID, err)
 			failed = true
@@ -156,24 +171,89 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 
 // cpuFallbackBox is the loud warning for a machine with a GPU that ran on the CPU.
 func cpuFallbackBox(modelID string, o *bench.Observed) string {
-	detail := fmt.Sprintf("backend %s, %d/%d layers on the GPU", o.Backend, o.LayersOffloaded, o.LayersTotal)
-	lines := []string{
-		"WARNING: " + modelID + " did not run fully on the GPU",
-		detail,
+	return box(
+		"WARNING: "+modelID+" did not run fully on the GPU",
+		fmt.Sprintf("backend %s, %d/%d layers on the GPU", o.Backend, o.LayersOffloaded, o.LayersTotal),
 		"This result is flagged cpu_fallback and won't be compared.",
 		"Check that llama.cpp was built with GPU support.",
-	}
+	)
+}
+
+// box draws lines inside an ASCII frame so a warning stands out.
+func box(lines ...string) string {
 	width := 0
 	for _, l := range lines {
-		width = max(width, len(l))
+		width = max(width, utf8.RuneCountInString(l))
 	}
 	var b strings.Builder
 	b.WriteString("+" + strings.Repeat("-", width+2) + "+\n")
 	for _, l := range lines {
-		fmt.Fprintf(&b, "| %-*s |\n", width, l)
+		fmt.Fprintf(&b, "| %s%s |\n", l, strings.Repeat(" ", width-utf8.RuneCountInString(l)))
 	}
 	b.WriteString("+" + strings.Repeat("-", width+2) + "+\n")
 	return b.String()
+}
+
+// acceptBuild warns when llama-bench isn't the pinned build and asks whether to
+// continue (default no). Scripts (non-interactive or --yes) stop.
+func acceptBuild(o runOptions, build bench.Build, stdout, stderr io.Writer) bool {
+	got := "b" + strconv.Itoa(build.Number)
+	if got == bench.PinnedBuild {
+		return true
+	}
+	fmt.Fprint(stdout, box(
+		fmt.Sprintf("WARNING: this is llama.cpp %s; spec v%s flagship results use %s.", got, spec.Version, bench.PinnedBuild),
+		"Results from different builds may not be comparable.",
+		fmt.Sprintf("Install %s from %s and pass --llama-bench PATH.", bench.PinnedBuild, bench.ReleasesURL),
+	))
+	if prompt.Confirm(stdin, stdout, fmt.Sprintf("Continue with llama.cpp %s anyway?", got), isInteractive(), o.yes, false) {
+		return true
+	}
+	fmt.Fprintf(stderr, "Stopped. Run again with --llama-bench pointing to llama.cpp %s.\n", bench.PinnedBuild)
+	return false
+}
+
+// updateAPIBase is a variable so tests can point it at a fake server.
+var updateAPIBase = update.DefaultAPIBase
+
+// checkForUpdate prints a notice when a newer CLI exists and asks whether to
+// continue (default no). Scripts (non-interactive or --yes) continue.
+// It returns false only when the user chose to stop.
+func checkForUpdate(o runOptions, stdout io.Writer) bool {
+	n, _ := update.Check(context.Background(), version.Version, updateAPIBase, modelfiles.CacheDir(), time.Now())
+	if n == nil {
+		return true
+	}
+	fmt.Fprintf(stdout, "This CLI is out of date: you have v%s, and v%s is available.\n", version.Version, n.Latest)
+	fmt.Fprintf(stdout, "Download: %s\n", n.URL)
+	if n.LatestSpec != "" && n.LatestSpec != spec.Version {
+		fmt.Fprintf(stdout, "The new version uses spec v%s. Results from v%s won't be compared with v%s results.\n", n.LatestSpec, spec.Version, n.LatestSpec)
+	}
+	if !isInteractive() || o.yes {
+		fmt.Fprintln(stdout, "Continuing (non-interactive).")
+		fmt.Fprintln(stdout)
+		return true
+	}
+	if prompt.Confirm(stdin, stdout, fmt.Sprintf("Continue with v%s anyway?", version.Version), true, false, false) {
+		fmt.Fprintln(stdout)
+		return true
+	}
+	return false
+}
+
+// progressLine is one line of per-depth progress: a start (done == nil) or a result.
+func progressLine(modelID string, depth int, done *bench.DepthResult, now time.Time, took time.Duration) string {
+	label := summary.DepthLabel(depth)
+	switch {
+	case done == nil:
+		return fmt.Sprintf("%s: depth %s started (%s)", modelID, label, now.Format("15:04"))
+	case done.Status == "ok":
+		return fmt.Sprintf("%s: depth %s done in %s: PP %s, TG %s", modelID, label, took.Round(time.Second), summary.FormatMetric(done.PP), summary.FormatMetric(done.TG))
+	case done.Status == "did_not_fit":
+		return fmt.Sprintf("%s: depth %s did not fit (%s)", modelID, label, done.Reason)
+	default:
+		return fmt.Sprintf("%s: depth %s error: %s", modelID, label, done.Reason)
+	}
 }
 
 // selectModels resolves --models (or every model that fits), asking before

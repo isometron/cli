@@ -2,6 +2,7 @@ package prompt
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -44,5 +45,16 @@ func TestConfirmAssumeYesUsesDefault(t *testing.T) {
 	var out bytes.Buffer
 	if !Confirm(strings.NewReader(""), &out, "Continue?", true, true, true) {
 		t.Error("--yes with default yes should confirm without asking")
+	}
+}
+
+func TestDevNullIsNotATerminal(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if isTerminal(f) {
+		t.Error("/dev/null is a character device but not a terminal; scripts with stdin </dev/null must be non-interactive")
 	}
 }
