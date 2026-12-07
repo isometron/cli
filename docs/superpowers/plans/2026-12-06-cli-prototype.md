@@ -234,7 +234,7 @@ Rules (the design leaves the margin to the builder; these are the values):
 
 - [x] **Step 1: Failing tests** using an `httptest.Server` serving a 1 MiB file and a fake `spec.Model` with its real hash (set `CacheDir` via `XDG_CACHE_HOME` to `t.TempDir()`): `TestDownloadVerifies`; `TestDownloadResumesPartialFile` (pre-write the first 300 KiB to `.part`; server must receive `Range: bytes=307200-`; final hash matches); `TestDownloadHashMismatchLeavesNoFile`; `TestModelsDirHashMismatchIsRefused` (returns `*HashMismatchError`; file still exists afterwards); `TestVerifiedCacheSkipsRehash`; `TestInsufficientDiskSpace` (need > free → error mentions both sizes in GB).
 - [x] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
-- [ ] **Step 5: Real check (Mac):** `go run . run --models qwen3-4b` downloads 2.50 GB, verifies, and a second run reports it cached without re-hashing.
+- [x] **Step 5: Real check (Mac):** `go run . run --models qwen3-4b` downloads 2.50 GB, verifies, and a second run reports it cached without re-hashing.
 - [ ] **Step 6: Checkpoint (maintainer). Step 7: Commit** (`Download and verify pinned model files`).
 
 ---
