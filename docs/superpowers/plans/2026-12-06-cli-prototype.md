@@ -284,7 +284,7 @@ Rules (the design leaves the margin to the builder; these are the values):
 - [x] **Step 1: Failing tests:** `TestCPUFallbackFlag`; `TestUnstableWarning` (TG samples `[10, 10, 10, 10, 13]` → `unstable`; `[10, 10.1, 9.9, 10, 10]` → none); `TestScrubHomeInRawLog` (`"/Users/dylan/x.gguf failed"` with home `/Users/dylan` → `"~/x.gguf failed"`, including in model-path fields); `TestNoHostnameOrUser` (serialized JSON contains neither `os.Hostname()` nor the current username); `TestWriteFileName` (`2026-12-06T20:01:02Z`, `qwen3-4b` → `20261206-200102_qwen3-4b.json`); `TestGoldenResult` writes `testdata/out/result-ok.json` and `result-mixed.json` (one `ok`, one `did_not_fit`, one `error`).
 - [x] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [x] **Step 5: CI schema validation:** after `go test`, run `uvx check-jsonschema --schemafile https://raw.githubusercontent.com/isometron/methodology/main/spec/v0.1/result.schema.json internal/result/testdata/out/*.json`. Run it locally too — Expected: `ok -- validation done`.
-- [ ] **Step 6: Checkpoint (maintainer). Step 7: Commit** (`Write scrubbed, schema-valid result files`).
+- [x] **Step 6: Checkpoint (maintainer). Step 7: Commit** (`Write scrubbed, schema-valid result files`).
 
 ---
 
