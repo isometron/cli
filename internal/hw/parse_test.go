@@ -1,0 +1,115 @@
+package hw
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestParseNvidiaSMITwoGPUs(t *testing.T) {
+	gpus, driver, err := ParseNvidiaSMI(fixture(t, "nvidia-smi-query-2x3090.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gpus) != 2 {
+		t.Fatalf("got %d GPUs, want 2", len(gpus))
+	}
+	for i, g := range gpus {
+		if g.Name != "NVIDIA GeForce RTX 3090" || g.MemoryBytes != 25769803776 {
+			t.Errorf("gpu %d = %+v, want RTX 3090 with 25769803776 bytes", i, g)
+		}
+	}
+	if driver != "570.86.15" {
+		t.Errorf("driver = %q, want 570.86.15", driver)
+	}
+}
+
+func TestParseNvidiaSMIRejectsGarbage(t *testing.T) {
+	if _, _, err := ParseNvidiaSMI("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver."); err == nil {
+		t.Error("want an error for unparseable nvidia-smi output")
+	}
+}
+
+func TestParseCUDAVersion(t *testing.T) {
+	if got := ParseCUDAVersion(fixture(t, "nvidia-smi-header.txt")); got != "12.8" {
+		t.Errorf("CUDA version = %q, want 12.8", got)
+	}
+	if got := ParseCUDAVersion("no version here"); got != "" {
+		t.Errorf("CUDA version = %q, want empty", got)
+	}
+}
+
+func TestParseMeminfo(t *testing.T) {
+	if got := ParseMeminfo(fixture(t, "meminfo.txt")); got != 16643567616 {
+		t.Errorf("RAM = %d, want 16643567616", got)
+	}
+}
+
+func TestParseCPUInfoX86(t *testing.T) {
+	if got := ParseCPUInfo(fixture(t, "cpuinfo-x86.txt")); got != "AMD EPYC 7742 64-Core Processor" {
+		t.Errorf("CPU = %q", got)
+	}
+}
+
+func TestParseCPUInfoARMNeverReturnsSerial(t *testing.T) {
+	got := ParseCPUInfo(fixture(t, "cpuinfo-arm.txt"))
+	if got != "Raspberry Pi 5 Model B Rev 1.0" {
+		t.Errorf("CPU = %q, want the Model line", got)
+	}
+	if strings.Contains(got, "0000000000000000") {
+		t.Error("CPU string contains the serial number")
+	}
+}
+
+func TestParseOSRelease(t *testing.T) {
+	name, version := ParseOSRelease(fixture(t, "os-release.txt"))
+	if name != "Ubuntu" || version != "24.04" {
+		t.Errorf("os-release = %q %q, want Ubuntu 24.04", name, version)
+	}
+}
+
+func TestParseSysctl(t *testing.T) {
+	cpu, mem, err := ParseSysctl(fixture(t, "darwin-sysctl.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cpu != "Apple M4" || mem != 17179869184 {
+		t.Errorf("sysctl = %q %d, want Apple M4 17179869184", cpu, mem)
+	}
+}
+
+func TestParseSwVers(t *testing.T) {
+	if got := ParseSwVers(fixture(t, "darwin-sw_vers.txt")); got != "26.6.2" {
+		t.Errorf("macOS version = %q, want 26.6.2", got)
+	}
+}
+
+func TestSummary(t *testing.T) {
+	tests := []struct {
+		name string
+		m    Machine
+		want string
+	}{
+		{"apple", Machine{CPU: "Apple M4", AppleChip: "Apple M4", RAMBytes: 17179869184}, "Apple M4 (16 GB)"},
+		{"two 3090s", Machine{GPUs: []GPU{{"NVIDIA GeForce RTX 3090", 25769803776}, {"NVIDIA GeForce RTX 3090", 25769803776}}}, "2x NVIDIA GeForce RTX 3090 (24 GB each)"},
+		{"one 4090", Machine{GPUs: []GPU{{"NVIDIA GeForce RTX 4090", 25757220864}}}, "NVIDIA GeForce RTX 4090 (24 GB)"},
+		{"cpu only", Machine{CPU: "AMD EPYC 7742 64-Core Processor", RAMBytes: 17179869184}, "AMD EPYC 7742 64-Core Processor (16 GB, CPU)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.m.Summary(); got != tt.want {
+				t.Errorf("Summary() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"text/tabwriter"
 
+	"github.com/isometron/cli/internal/hw"
 	"github.com/isometron/cli/internal/spec"
 	"github.com/isometron/cli/internal/version"
 )
@@ -58,6 +59,11 @@ func runModels(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if m, err := hw.Detect(); err != nil {
+		fmt.Fprintf(stdout, "Machine: unknown (%v)\n\n", err)
+	} else {
+		fmt.Fprintf(stdout, "Machine: %s, %s %s\n\n", m.Summary(), m.OS, m.OSVersion)
 	}
 	fmt.Fprintf(stdout, "Standard models (spec v%s):\n\n", spec.Version)
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
