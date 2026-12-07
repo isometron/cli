@@ -116,14 +116,14 @@ Result shape (the schema formalizes this; all keys required unless marked nullab
 
 Schema rules: `status` is one of `ok`, `did_not_fit`, `error`; `pp`/`tg` required only when `ok`; `reason` required otherwise; `samples_tps` has exactly 5 items; `depth` is one of 0, 8192, 32768; `flags` items are from `["cpu_fallback"]`; `warnings` items are from `["unstable"]`; `settings` may be `null` when no depth ran. JSON Schema draft 2020-12.
 
-- [ ] **Step 1: Look up the missing values.** For each pinned GGUF and MLX revision: exact `size_bytes` from `https://huggingface.co/api/models/{repo}/tree/{revision}` (sum of `.safetensors` for MLX); `max_context` (`max_position_embeddings` or the equivalent) and parameter counts from the original model's `config.json` / model card. Record where each value came from in the commit message.
-- [ ] **Step 2: Write `models.json`, `result.schema.json`, and `examples/result-example.json`** (a realistic example using all three statuses).
-- [ ] **Step 3: Validate locally.**
+- [x] **Step 1: Look up the missing values.** For each pinned GGUF and MLX revision: exact `size_bytes` from `https://huggingface.co/api/models/{repo}/tree/{revision}` (sum of `.safetensors` for MLX); `max_context` (`max_position_embeddings` or the equivalent) and parameter counts from the original model's `config.json` / model card. Record where each value came from in the commit message.
+- [x] **Step 2: Write `models.json`, `result.schema.json`, and `examples/result-example.json`** (a realistic example using all three statuses).
+- [x] **Step 3: Validate locally.**
   Run: `uvx check-jsonschema --schemafile spec/v0.1/result.schema.json spec/v0.1/examples/result-example.json && python3 -m json.tool spec/v0.1/models.json >/dev/null`
   Expected: `ok -- validation done`, no JSON errors.
-- [ ] **Step 4: Add `validate.yml`** running Step 3's command on every push.
-- [ ] **Step 5: Checkpoint (maintainer).** Walk the maintainer through both files; this is the contract the platform will validate submissions against. Apply their changes.
-- [ ] **Step 6: Commit and push** (`Add machine-readable model list and result schema for spec v0.1`).
+- [x] **Step 4: Add `validate.yml`** running Step 3's command on every push.
+- [x] **Step 5: Checkpoint (maintainer).** Walk the maintainer through both files; this is the contract the platform will validate submissions against. Apply their changes.
+- [x] **Step 6: Commit and push** (`Add machine-readable model list and result schema for spec v0.1`).
 
 ---
 
@@ -137,16 +137,16 @@ Schema rules: `status` is one of `ok`, `did_not_fit`, `error`; `pp`/`tg` require
 **Interfaces:**
 - Produces: `version.Version string` (default `"dev"`, overridden with `-ldflags "-X github.com/isometron/cli/internal/version.Version=0.1.0"`); `version.SpecVersion = "0.1"`; `cli.Main(args []string, stdout, stderr io.Writer) int` dispatching subcommands `run`, `models`, `version` (unknown command → usage on stderr, exit 2).
 
-- [ ] **Step 1: Write the failing test** `TestVersionCommand`: `cli.Main([]string{"version"}, &out, &errb)` returns 0 and `out` equals `"isometron dev (spec v0.1)\n"`. `TestUnknownCommand`: `cli.Main([]string{"nope"}, ...)` returns 2 and stderr contains `usage: isometron`.
-- [ ] **Step 2: Run** `go test ./...` — Expected: FAIL (package missing).
-- [ ] **Step 3: Implement** `go.mod` (`go 1.27`), `version.go`, `cli.Main` (stdlib `flag` with one `FlagSet` per subcommand), `main.go` calling `os.Exit(cli.Main(os.Args[1:], os.Stdout, os.Stderr))`. `run` and `models` print `not implemented yet` and return 1 for now.
-- [ ] **Step 4: Run** `go test ./... && go vet ./... && go run . version` — Expected: PASS; prints `isometron dev (spec v0.1)`.
-- [ ] **Step 5: Add `ci.yml`**: on push and pull request, two jobs:
+- [x] **Step 1: Write the failing test** `TestVersionCommand`: `cli.Main([]string{"version"}, &out, &errb)` returns 0 and `out` equals `"isometron dev (spec v0.1)\n"`. `TestUnknownCommand`: `cli.Main([]string{"nope"}, ...)` returns 2 and stderr contains `usage: isometron`.
+- [x] **Step 2: Run** `go test ./...` — Expected: FAIL (package missing).
+- [x] **Step 3: Implement** `go.mod` (`go 1.27`), `version.go`, `cli.Main` (stdlib `flag` with one `FlagSet` per subcommand), `main.go` calling `os.Exit(cli.Main(os.Args[1:], os.Stdout, os.Stderr))`. `run` and `models` print `not implemented yet` and return 1 for now.
+- [x] **Step 4: Run** `go test ./... && go vet ./... && go run . version` — Expected: PASS; prints `isometron dev (spec v0.1)`.
+- [x] **Step 5: Add `ci.yml`**: on push and pull request, two jobs:
   - `test`: `go vet ./...` and `go test ./...` on a matrix of `macos-latest` (darwin/arm64), `ubuntu-latest` (linux/amd64) and `ubuntu-24.04-arm` (linux/arm64).
   - `cross-build`: on `ubuntu-latest`, `CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -o /dev/null .` for `darwin/arm64`, `linux/amd64` and `linux/arm64`.
   Expected after pushing: all jobs green on GitHub.
-- [ ] **Step 6: Checkpoint (maintainer):** run `go run . version` on the Mac; walk through the layout.
-- [ ] **Step 7: Commit** (`Replace Python placeholder with Go module`).
+- [x] **Step 6: Checkpoint (maintainer):** run `go run . version` on the Mac; walk through the layout.
+- [x] **Step 7: Commit** (`Replace Python placeholder with Go module`).
 
 ---
 
@@ -164,13 +164,13 @@ Schema rules: `status` is one of `ok`, `did_not_fit`, `error`; `pp`/`tg` require
   - Constants: `Version = "0.1"`, `PromptTokens = 512`, `GenTokens = 128`, `Repetitions = 5`; `var Depths = []int{0, 8192, 32768}`
   - `func BenchArgs(modelPath string, depth int) []string` returning the exact flag list from Global Constraints.
 
-- [ ] **Step 1: Write the failing tests:** `TestModelsLoaded` (6 models; first ID `qwen3-4b`, last `gpt-oss-120b`); `TestByID` (`gpt-oss-20b` has Quantization `MXFP4`; unknown ID returns false); `TestBenchArgs` (`BenchArgs("/m.gguf", 8192)` equals `[]string{"-m","/m.gguf","-p","512","-n","128","-d","8192","-r","5","-ngl","999","-fa","on","-ctk","f16","-ctv","f16","-b","2048","-ub","512","-o","json","-v"}`).
-- [ ] **Step 2: Run** `go test ./internal/spec/` — Expected: FAIL.
-- [ ] **Step 3: Implement** with `//go:embed models.json`; panic at init if the embedded file fails to parse (a build-time bug, not a user error).
-- [ ] **Step 4: Wire `isometron models`** to print ID, name, size in GB (one decimal) per model. Fit and cached columns come in Task 5.
-- [ ] **Step 5: Add the drift check** to `ci.yml`: `curl -sfL https://raw.githubusercontent.com/isometron/methodology/main/spec/v0.1/models.json | diff - internal/spec/models.json`.
-- [ ] **Step 6: Run** `go test ./... && go run . models` — Expected: PASS; 6 rows.
-- [ ] **Step 7: Checkpoint (maintainer).** **Step 8: Commit** (`Embed spec v0.1 model list`).
+- [x] **Step 1: Write the failing tests:** `TestModelsLoaded` (6 models; first ID `qwen3-4b`, last `gpt-oss-120b`); `TestByID` (`gpt-oss-20b` has Quantization `MXFP4`; unknown ID returns false); `TestBenchArgs` (`BenchArgs("/m.gguf", 8192)` equals `[]string{"-m","/m.gguf","-p","512","-n","128","-d","8192","-r","5","-ngl","999","-fa","on","-ctk","f16","-ctv","f16","-b","2048","-ub","512","-o","json","-v"}`).
+- [x] **Step 2: Run** `go test ./internal/spec/` — Expected: FAIL.
+- [x] **Step 3: Implement** with `//go:embed models.json`; panic at init if the embedded file fails to parse (a build-time bug, not a user error).
+- [x] **Step 4: Wire `isometron models`** to print ID, name, size in GB (one decimal) per model. Fit and cached columns come in Task 5.
+- [x] **Step 5: Add the drift check** to `ci.yml`: `curl -sfL https://raw.githubusercontent.com/isometron/methodology/main/spec/v0.1/models.json | diff - internal/spec/models.json`.
+- [x] **Step 6: Run** `go test ./... && go run . models` — Expected: PASS; 6 rows.
+- [x] **Step 7: Checkpoint (maintainer).** **Step 8: Commit** (`Embed spec v0.1 model list`).
 
 ---
 
@@ -187,11 +187,11 @@ Schema rules: `status` is one of `ok`, `did_not_fit`, `error`; `pp`/`tg` require
   - Pure parsers, tested with fixtures: `ParseNvidiaSMI(csv string) (gpus []GPU, driver string, err error)` for `nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits` (memory in MiB); `ParseCUDAVersion(nvidiaSMIOutput string) string` (from the `CUDA Version: X.Y` header); `ParseMeminfo(s string) int64` (`MemTotal` kB → bytes); `ParseCPUInfo(s string) string` (`model name`, falling back to `Model` / `Hardware` lines on ARM); `ParseOSRelease(s string) (name, version string)`.
   - `func (m Machine) Summary() string`, e.g. `Apple M4 (16 GB)` or `2x NVIDIA GeForce RTX 3090 (24 GB each)`.
 
-- [ ] **Step 1: Capture fixtures.** From this Mac: `sysctl -n machdep.cpu.brand_string hw.memsize` and `sw_vers`. For NVIDIA (no GPU yet): write fixture text in the documented `nvidia-smi` formats for one RTX 4090 and two RTX 3090s; Task 11 replaces them with real captures.
-- [ ] **Step 2: Write failing tests** for each parser. Exact assertions include: two-GPU CSV `NVIDIA GeForce RTX 3090, 24576, 570.86.15` (twice) → 2 GPUs, `MemoryBytes == 25769803776`, driver `570.86.15`; `MemTotal: 16253484 kB` → `16643567616`; `Summary()` of the M4 machine → `Apple M4 (16 GB)`.
-- [ ] **Step 3: Run** `go test ./internal/hw/` — Expected: FAIL. **Step 4: Implement.** **Step 5: Run** — Expected: PASS.
-- [ ] **Step 6: Show the machine line** at the top of `isometron models` (`Machine: Apple M4 (16 GB), macOS 26.6.2`).
-- [ ] **Step 7: Checkpoint (maintainer):** confirm the Mac line is correct. **Step 8: Commit** (`Detect hardware on macOS and Linux + NVIDIA`).
+- [x] **Step 1: Capture fixtures.** From this Mac: `sysctl -n machdep.cpu.brand_string hw.memsize` and `sw_vers`. For NVIDIA (no GPU yet): write fixture text in the documented `nvidia-smi` formats for one RTX 4090 and two RTX 3090s; Task 11 replaces them with real captures.
+- [x] **Step 2: Write failing tests** for each parser. Exact assertions include: two-GPU CSV `NVIDIA GeForce RTX 3090, 24576, 570.86.15` (twice) → 2 GPUs, `MemoryBytes == 25769803776`, driver `570.86.15`; `MemTotal: 16253484 kB` → `16643567616`; `Summary()` of the M4 machine → `Apple M4 (16 GB)`.
+- [x] **Step 3: Run** `go test ./internal/hw/` — Expected: FAIL. **Step 4: Implement.** **Step 5: Run** — Expected: PASS.
+- [x] **Step 6: Show the machine line** at the top of `isometron models` (`Machine: Apple M4 (16 GB), macOS 26.6.2`).
+- [x] **Step 7: Checkpoint (maintainer):** confirm the Mac line is correct. **Step 8: Commit** (`Detect hardware on macOS and Linux + NVIDIA`).
 
 ---
 
@@ -209,10 +209,10 @@ Rules (the design leaves the margin to the builder; these are the values):
 - Usable memory: NVIDIA → sum of `GPUs[].MemoryBytes`; Apple (`AppleChip != ""`) → `RAMBytes * 3 / 4`; otherwise → `RAMBytes − 2 GiB` (floor 0).
 - Fits if `size_bytes * 11 / 10 + 1 GiB <= usable`.
 
-- [ ] **Step 1: Failing tests:** M4 16 GB (`RAMBytes = 17179869184`) → usable `12884901888`; fits `qwen3-4b` and `qwen3.5-9b`, not `gpt-oss-20b`. Two RTX 3090s → fits `qwen3.8-27b`, not `gpt-oss-120b`. CPU-only 8 GiB Pi → fits `qwen3-4b` only.
-- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
-- [ ] **Step 5:** `isometron models` gains `fits` (`yes`/`no`) and `cached` (`yes`/`no`; always `no` until Task 6) columns.
-- [ ] **Step 6: Checkpoint (maintainer). Step 7: Commit** (`Decide which models fit the machine`).
+- [x] **Step 1: Failing tests:** M4 16 GB (`RAMBytes = 17179869184`) → usable `12884901888`; fits `qwen3-4b` and `qwen3.5-9b`, not `gpt-oss-20b`. Two RTX 3090s → fits `qwen3.8-27b`, not `gpt-oss-120b`. CPU-only 8 GiB Pi → fits `qwen3-4b` only.
+- [x] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
+- [x] **Step 5:** `isometron models` gains `fits` (`yes`/`no`) and `cached` (`yes`/`no`; always `no` until Task 6) columns.
+- [x] **Step 6: Checkpoint (maintainer). Step 7: Commit** (`Decide which models fit the machine`).
 
 ---
 
