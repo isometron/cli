@@ -262,7 +262,7 @@ Rules (the design leaves the margin to the builder; these are the values):
 - [x] **Step 1: Capture real outputs** with the pinned official build (`llama-<tag>-bin-macos-arm64.tar.gz` from the llama.cpp releases; run `xattr -d com.apple.quarantine` on its binaries if macOS blocks them): (a) a normal run of `qwen3-4b` at depth 0 with `BenchArgs` → save stdout to `testdata/ok.json` and stderr to `testdata/ok.log`; (b) a deliberate out-of-memory run (`qwen3-4b` with `-d 200000`) → `testdata/oom.log`. Identify the exact offload, flash-attention and out-of-memory lines and note them at the top of `parse.go`.
 - [x] **Step 2: Failing tests:** `TestMedianAndStddev` (`[6863.1, 7147.55, 7136.37, 7115.79, 7237.21]` → median `7136.37`, sample stddev within 0.001 of `140.340031`); `TestParseBenchJSON` (from `ok.json`); `TestParseLog` (from `ok.log`: offloaded == total, flash attention true); `TestIsOutOfMemory` (`oom.log` true; `ok.log` false); `TestMaxContextPrecheck` (`maxContext = 8192` → depths 8192 and 32768 are `did_not_fit` without calling the binary); `TestFindLlamaBenchMissing`; `TestRejectsBenchWithoutDepthFlag` (fake binary script whose `--help` lacks `--n-depth`); `TestNonOOMFailureIsError` (fake binary exiting 1 with unrelated stderr → `error`, reason includes the exit status).
 - [ ] **Step 3: Run** — FAIL. **Step 4: Implement.** **Step 5: Run** — PASS.
-- [ ] **Step 6: Checkpoint (maintainer):** walk through the captured log lines and why each was chosen. **Step 7: Commit** (`Run llama-bench per depth and parse results`).
+- [x] **Step 6: Checkpoint (maintainer):** walk through the captured log lines and why each was chosen. **Step 7: Commit** (`Run llama-bench per depth and parse results`).
 
 ---
 
