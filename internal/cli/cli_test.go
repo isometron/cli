@@ -35,6 +35,7 @@ func TestModelsCommand(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Machine: ",
+		"FITS", "CACHED", "usable memory",
 		"qwen3-4b", "qwen3.5-9b", "gpt-oss-20b", "qwen3.8-27b", "gemma4-26b-a4b", "gpt-oss-120b",
 		"Qwen3-4B-Instruct-2507", "2.5 GB", "63.4 GB",
 	} {

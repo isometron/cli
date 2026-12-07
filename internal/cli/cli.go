@@ -7,6 +7,7 @@ import (
 	"io"
 	"text/tabwriter"
 
+	"github.com/isometron/cli/internal/fit"
 	"github.com/isometron/cli/internal/hw"
 	"github.com/isometron/cli/internal/spec"
 	"github.com/isometron/cli/internal/version"
@@ -60,16 +61,23 @@ func runModels(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if m, err := hw.Detect(); err != nil {
+	m, err := hw.Detect()
+	if err != nil {
 		fmt.Fprintf(stdout, "Machine: unknown (%v)\n\n", err)
 	} else {
-		fmt.Fprintf(stdout, "Machine: %s, %s %s\n\n", m.Summary(), m.OS, m.OSVersion)
+		fmt.Fprintf(stdout, "Machine: %s, %s %s\n", m.Summary(), m.OS, m.OSVersion)
+		fmt.Fprintf(stdout, "Model usable memory: %.1f GB\n\n", float64(fit.UsableMemory(m))/1e9)
 	}
+	usable := fit.UsableMemory(m)
 	fmt.Fprintf(stdout, "Standard models (spec v%s):\n\n", spec.Version)
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tSIZE")
-	for _, m := range spec.Models() {
-		fmt.Fprintf(tw, "%s\t%s\t%.1f GB\n", m.ID, m.Name, float64(m.GGUF.SizeBytes)/1e9)
+	fmt.Fprintln(tw, "ID\tNAME\tSIZE\tFITS\tCACHED")
+	for _, sm := range spec.Models() {
+		fits := "no"
+		if err == nil && fit.Fits(sm, usable) {
+			fits = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%.1f GB\t%s\t%s\n", sm.ID, sm.Name, float64(sm.GGUF.SizeBytes)/1e9, fits, "no")
 	}
 	tw.Flush()
 	return 0
