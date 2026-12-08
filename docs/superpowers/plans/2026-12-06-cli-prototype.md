@@ -363,7 +363,7 @@ Decided with the maintainer (2026-12-07): tag **`v0.1.0-rc.1`** on this branch a
 - Create: `scripts/rented-gpu.sh`
 - Modify: `README.md` (rented-GPU section), `internal/hw/testdata/` (real `nvidia-smi` captures)
 
-Decided with the maintainer (2026-12-07): the single-GPU run uses **RunPod Community Cloud, one RTX 4090**; the 2x 3090 multi-GPU run uses **Vast.ai**. Terminate (not stop) machines afterwards: disk is billed while stopped.
+Decided with the maintainer (2026-12-07): the single-GPU run uses **RunPod Community Cloud, one RTX 4090**; the 2x 3090 multi-GPU run also uses **RunPod** (maintainer, 2026-12-08: stay on RunPod unless another provider saves a lot). Terminate (not stop) machines afterwards: disk is billed while stopped.
 
 **Interfaces:**
 - Consumes: `scripts/llama-cpp-version` (Task 7), the `v0.1.0-rc.1` release (Task 11); `v0.1.0-rc.2` after Step 3c.
@@ -373,8 +373,8 @@ Decided with the maintainer (2026-12-07): the single-GPU run uses **RunPod Commu
 - [x] **Step 2: Real run (maintainer rents the GPU):** a single RTX 4090 on RunPod Community Cloud with an Ubuntu + CUDA image and a driver for CUDA ≥ 12.8; copy the script over and run it inside `tmux` with `--models qwen3-4b`. Expected: result file with backend `CUDA`, offloaded == total, no `cpu_fallback`. Check whether the CLI's memory figure is the host's RAM or the container's limit (compare with the host record).
 - [x] **Step 3: Capture** `nvidia-smi` and `nvidia-smi --query-gpu=…` output from the machine into `internal/hw/testdata/`, replacing Task 4's hand-written fixtures; re-run `go test ./internal/hw/` — Expected: PASS (fix parsers if real output differs).
 - [x] **Step 3b: Fixes from the real 4090 run (2026-12-08):** download progress clears the line on each redraw (`TestProgressLineClearsRestOfLine`); `run` warns up front when the downloads won't all fit on disk (`modelfiles.DownloadSize`, `FreeBytes`, `TestDiskSpaceWarning`); on Linux, RAM is the container's cgroup limit when smaller than the host's (`ParseCgroupMemoryLimit`, `EffectiveRAM`); `rented-gpu.sh` keeps models on the work volume, warns under 60 GB free, extracts with `--no-same-owner`, and says to run `scp` on your own computer.
-- [ ] **Step 3c: Cut `v0.1.0-rc.2`** (maintainer approved, draft) with the 3b fixes; the script and README default to it. Verify the draft like Task 11 Step 5; maintainer publishes.
-- [ ] **Step 4: Multi-GPU (when renting 2x 3090):** confirm `hardware.gpus` lists both and `settings.split_mode` is `layer`.
+- [x] **Step 3c: Cut `v0.1.0-rc.2`** (maintainer approved, draft) with the 3b fixes; the script and README default to it. Verify the draft like Task 11 Step 5; maintainer publishes.
+- [ ] **Step 4: Multi-GPU (RunPod pod with 2x RTX 3090, 80 GB volume):** confirm `hardware.gpus` lists both and `settings.split_mode` is `layer`.
 - [ ] **Step 5: Checkpoint (maintainer):** shut the machine down; review results. **Step 6: Commit** (`Script rented NVIDIA GPU runs`); cut `v0.1.1` if parser fixes were needed.
 
 ---
