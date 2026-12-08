@@ -60,6 +60,16 @@ mkdir -p "$WORK"
 cd "$WORK"
 log "Working in $WORK"
 
+# Keep model downloads (tens of GB) next to everything else: on RunPod the
+# container disk is small and /workspace is the big volume.
+export XDG_CACHE_HOME="$WORK/cache"
+mkdir -p "$XDG_CACHE_HOME"
+need_gb=60
+free_gb="$(df -Pk "$WORK" | awk 'NR==2 {print int($4 / 1048576)}')"
+if [ "$free_gb" -lt "$need_gb" ]; then
+	echo "warning: $WORK has ${free_gb} GB free; running every model that fits a 24 GB GPU needs about ${need_gb} GB. Use --models to run fewer." >&2
+fi
+
 # The pinned llama.cpp build comes from the isometron release's source tree,
 # so the script and the CLI always agree.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
