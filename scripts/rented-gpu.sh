@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# Run the Isometron benchmark on a rented NVIDIA GPU machine (RunPod, Vast.ai,
+# or any Linux x86-64 box with an NVIDIA driver for CUDA 12.8 or newer).
+#
+#   ./rented-gpu.sh [--models ID,ID] [--version vX.Y.Z]
+#
+# It downloads llama.cpp's pinned CUDA build and the isometron release
+# (checked against checksums.txt), saves a record of the host, runs the
+# benchmark, and prints the command to copy the results home. Running it again
+# skips what is already done. Run it inside tmux so a dropped SSH connection
+# doesn't stop the benchmark.
+set -euo pipefail
+
+ISOMETRON_VERSION="v0.1.0-rc.1"
+MODELS=""
+
+usage() {
+	sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--models)
+		MODELS="${2:?--models needs a value}"
+		shift 2
+		;;
+	--version)
+		ISOMETRON_VERSION="${2:?--version needs a value}"
+		shift 2
+		;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	*)
+		echo "unknown argument: $1" >&2
+		usage >&2
+		exit 2
+		;;
+	esac
+done
+
+log() { printf '\n==> %s\n' "$*"; }
+die() {
+	printf 'error: %s\n' "$*" >&2
+	exit 1
+}
+
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || die "this script is for Linux x86-64 machines"
+command -v nvidia-smi >/dev/null || die "nvidia-smi not found: this machine has no NVIDIA driver"
+command -v curl >/dev/null || die "curl is required"
+command -v sha256sum >/dev/null || die "sha256sum is required"
+
+if [ -d /workspace ] && [ -w /workspace ]; then
+	WORK=/workspace/isometron
+else
+	WORK="$HOME/isometron"
+fi
+mkdir -p "$WORK"
+cd "$WORK"
+log "Working in $WORK"
+
+# The pinned llama.cpp build comes from the isometron release's source tree,
+# so the script and the CLI always agree.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -f "$SCRIPT_DIR/llama-cpp-version" ]; then
+	LLAMA_TAG="$(tr -d '[:space:]' <"$SCRIPT_DIR/llama-cpp-version")"
+else
+	LLAMA_TAG="$(curl -fsSL "https://raw.githubusercontent.com/isometron/cli/$ISOMETRON_VERSION/scripts/llama-cpp-version" | tr -d '[:space:]')"
+fi
+[ -n "$LLAMA_TAG" ] || die "could not read the pinned llama.cpp build"
+log "llama.cpp $LLAMA_TAG, isometron $ISOMETRON_VERSION"
+nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
+
+# --- llama.cpp -------------------------------------------------------------
+LLAMA_DIR="$WORK/llama-$LLAMA_TAG"
+LLAMA_BENCH="$LLAMA_DIR/llama-bench"
+LLAMA_URL="https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG"
+
+build_llama_from_source() {
+	log "Building llama.cpp $LLAMA_TAG from source (CUDA)"
+	command -v nvcc >/dev/null || die "the download failed and nvcc isn't installed, so llama.cpp can't be built here"
+	command -v cmake >/dev/null || die "the download failed and cmake isn't installed, so llama.cpp can't be built here"
+	rm -rf "$WORK/llama.cpp-src"
+	git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp "$WORK/llama.cpp-src"
+	cmake -S "$WORK/llama.cpp-src" -B "$WORK/llama.cpp-src/build" -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release
+	cmake --build "$WORK/llama.cpp-src/build" --target llama-bench -j "$(nproc)"
+	mkdir -p "$LLAMA_DIR"
+	cp -a "$WORK/llama.cpp-src/build/bin/." "$LLAMA_DIR/"
+}
+
+if [ -x "$LLAMA_BENCH" ]; then
+	log "llama-bench already present"
+else
+	log "Downloading llama.cpp $LLAMA_TAG (CUDA 12.8 build)"
+	tarball="llama-$LLAMA_TAG-bin-ubuntu-cuda-12.8-x64.tar.gz"
+	cudart="cudart-llama-$LLAMA_TAG-bin-ubuntu-cuda-12.8-x64.tar.gz"
+	if curl -fL# --retry 3 -o "$tarball.part" "$LLAMA_URL/$tarball" &&
+		curl -fL# --retry 3 -o "$cudart.part" "$LLAMA_URL/$cudart"; then
+		mv "$tarball.part" "$tarball"
+		mv "$cudart.part" "$cudart"
+		tar xzf "$tarball"
+		tar xzf "$cudart" --strip-components=1 -C "$LLAMA_DIR"
+		rm -f "$tarball" "$cudart"
+	else
+		rm -f "$tarball.part" "$cudart.part"
+		build_llama_from_source
+	fi
+fi
+export LD_LIBRARY_PATH="$LLAMA_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# --- isometron -------------------------------------------------------------
+ISO_VER="${ISOMETRON_VERSION#v}"
+ISO_DIR="$WORK/isometron-$ISO_VER"
+ISOMETRON="$ISO_DIR/isometron"
+if [ -x "$ISOMETRON" ]; then
+	log "isometron $ISO_VER already present"
+else
+	log "Downloading isometron $ISO_VER"
+	archive="isometron_${ISO_VER}_linux_amd64.tar.gz"
+	base="https://github.com/isometron/cli/releases/download/$ISOMETRON_VERSION"
+	mkdir -p "$ISO_DIR"
+	(
+		cd "$ISO_DIR"
+		curl -fsSL --retry 3 -O "$base/$archive"
+		curl -fsSL --retry 3 -O "$base/checksums.txt"
+		sha256sum --ignore-missing -c checksums.txt
+		tar xzf "$archive"
+		rm -f "$archive"
+	) || {
+		rm -rf "$ISO_DIR"
+		die "could not download or verify isometron $ISO_VER"
+	}
+fi
+"$ISOMETRON" version
+
+# --- host record -----------------------------------------------------------
+RESULTS="$WORK/isometron-results"
+mkdir -p "$RESULTS"
+HOST_RECORD="$RESULTS/host-$(date -u +%Y%m%d-%H%M%S).txt"
+log "Saving the host record to $HOST_RECORD"
+{
+	echo "# Host record for an isometron run (not uploaded anywhere)"
+	echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	echo "isometron: $ISOMETRON_VERSION  llama.cpp: $LLAMA_TAG"
+	echo "runpod_pod_id: ${RUNPOD_POD_ID:-}"
+	echo "runpod_gpu_count: ${RUNPOD_GPU_COUNT:-}"
+	echo "vast_container_label: ${VAST_CONTAINERLABEL:-}"
+	echo "nproc: $(nproc)"
+	for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+		[ -r "$f" ] && echo "cgroup_memory_limit ($f): $(cat "$f")"
+	done
+	echo
+	echo "## free -b"
+	free -b
+	echo
+	echo "## lscpu"
+	lscpu 2>/dev/null || cat /proc/cpuinfo
+	echo
+	echo "## nvidia-smi"
+	nvidia-smi
+	echo
+	echo "## nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits"
+	nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits
+	echo
+	echo "## nvidia-smi -q (PCIe link, power limits, clocks)"
+	nvidia-smi -q
+} >"$HOST_RECORD" 2>&1
+
+# --- check llama-bench starts ---------------------------------------------
+missing_libs() { ldd "$LLAMA_BENCH" 2>/dev/null | awk '/not found/ {print $1}' | sort -u; }
+
+# Minimal images lack the OpenMP runtime that llama.cpp's CPU code uses.
+if grep -q '^libgomp' <<<"$(missing_libs)" && command -v apt-get >/dev/null && [ "$(id -u)" = 0 ]; then
+	log "Installing libgomp1 (OpenMP runtime needed by llama.cpp)"
+	apt-get update -qq && apt-get install -y -qq libgomp1 >/dev/null
+fi
+
+if ! version_out="$("$LLAMA_BENCH" --version 2>&1)"; then
+	printf '%s\n' "$version_out" | tail -n 5 >&2
+	missing="$(missing_libs | tr '\n' ' ')"
+	if [ -n "$missing" ]; then
+		die "llama-bench is missing libraries: $missing(libcuda comes with the NVIDIA driver; others with the OS packages)"
+	fi
+	die "llama-bench won't start. Check that the driver supports CUDA 12.8 or newer (top right of 'nvidia-smi')."
+fi
+printf '%s\n' "$version_out" | tail -n 3
+
+# --- benchmark -------------------------------------------------------------
+log "Running the benchmark"
+args=(run --yes --llama-bench "$LLAMA_BENCH" --out "$RESULTS")
+[ -n "$MODELS" ] && args+=(--models "$MODELS")
+"$ISOMETRON" "${args[@]}"
+
+# --- copy home -------------------------------------------------------------
+log "Done. Copy the results to your own machine with:"
+if [ -n "${RUNPOD_PUBLIC_IP:-}" ] && [ -n "${RUNPOD_TCP_PORT_22:-}" ]; then
+	echo "  scp -P $RUNPOD_TCP_PORT_22 -r root@$RUNPOD_PUBLIC_IP:$RESULTS ."
+else
+	echo "  scp -P <ssh port> -r root@<machine address>:$RESULTS ."
+fi
+echo "Then terminate the machine (stopped machines still bill for disk)."

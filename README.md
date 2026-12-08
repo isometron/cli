@@ -46,6 +46,19 @@ You need llama.cpp's `llama-bench`, build b13041 ([releases](https://github.com/
 
 It picks the standard models that fit your machine, downloads them (checked by SHA-256), runs each at depths 0, 8K and 32K, and writes one JSON result file per model to `isometron-results/`. `./isometron run -h` lists the options.
 
+## Run on a rented NVIDIA GPU
+
+`scripts/rented-gpu.sh` sets up and runs everything on a rented Linux x86-64 GPU machine (RunPod, Vast.ai, or similar) whose NVIDIA driver supports CUDA 12.8 or newer. On the machine:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/isometron/cli/main/scripts/rented-gpu.sh
+chmod +x rented-gpu.sh
+tmux new -s bench          # so a dropped SSH connection doesn't stop the run
+./rented-gpu.sh            # or: ./rented-gpu.sh --models qwen3-4b
+```
+
+It downloads llama.cpp's pinned CUDA build and the isometron release (checked against `checksums.txt`), saves a record of the host (GPU, driver, PCIe link, power limits, CPU, memory) next to the results, runs the benchmark, and prints the `scp` command to copy the results home. Running it again skips what is already done. When you're finished, terminate the machine: stopped machines still bill for disk.
+
 ## Build from source
 
 Requires Go 1.26 or newer.
