@@ -363,12 +363,14 @@ Decided with the maintainer (2026-12-07): tag **`v0.1.0-rc.1`** on this branch a
 - Create: `scripts/rented-gpu.sh`
 - Modify: `README.md` (rented-GPU section), `internal/hw/testdata/` (real `nvidia-smi` captures)
 
+Decided with the maintainer (2026-12-07): the single-GPU run uses **RunPod Community Cloud, one RTX 4090**; the 2x 3090 multi-GPU run uses **Vast.ai**. Terminate (not stop) machines afterwards: disk is billed while stopped.
+
 **Interfaces:**
-- Consumes: `scripts/llama-cpp-version` (Task 7), the `v0.1.0` release (Task 11).
-- `scripts/rented-gpu.sh [--models ID,ID]`: reads the pinned tag; downloads `llama-<tag>-bin-ubuntu-cuda-12.8-x64.tar.gz` from the llama.cpp release (CUDA 12.8 build for driver compatibility) and unpacks it; if that download fails, builds the tag from source with `-DGGML_CUDA=ON`; downloads the latest `isometron` linux_amd64 release and verifies it against `checksums.txt`; runs `isometron run --yes --llama-bench <path> [--models …]`; prints the `scp` command to copy `isometron-results/` home. `set -euo pipefail`; idempotent (skips steps already done).
+- Consumes: `scripts/llama-cpp-version` (Task 7), the `v0.1.0-rc.1` release (Task 11).
+- `scripts/rented-gpu.sh [--models ID,ID] [--version vX]`: reads the pinned tag; downloads `llama-<tag>-bin-ubuntu-cuda-12.8-x64.tar.gz` and its `cudart-…` runtime libraries from the llama.cpp release (CUDA 12.8 build for driver compatibility) and unpacks them; if that download fails, builds the tag from source with `-DGGML_CUDA=ON`; downloads the **pinned** `isometron` linux_amd64 release (default `v0.1.0-rc.1`, not "latest": GitHub's latest skips pre-releases) and verifies it against `checksums.txt`; saves a host record (`nvidia-smi -q` with PCIe link and power limits, `lscpu`, `free`, the container's cgroup memory limit, provider pod/instance IDs from the environment) next to the results; runs `isometron run --yes --llama-bench <path> [--models …]`; prints the `scp` command to copy the results home. `set -euo pipefail`; idempotent (skips steps already done). Works in `/workspace` when it exists (RunPod's volume), else `$HOME`.
 
 - [ ] **Step 1: Write the script** and run `shellcheck scripts/rented-gpu.sh` — Expected: no warnings.
-- [ ] **Step 2: Real run (maintainer rents the GPU):** a single RTX 4090 on RunPod or Vast.ai with an Ubuntu + CUDA image; copy the script over and run it with `--models qwen3-4b`. Expected: result file with backend `CUDA`, offloaded == total, no `cpu_fallback`.
+- [ ] **Step 2: Real run (maintainer rents the GPU):** a single RTX 4090 on RunPod Community Cloud with an Ubuntu + CUDA image and a driver for CUDA ≥ 12.8; copy the script over and run it inside `tmux` with `--models qwen3-4b`. Expected: result file with backend `CUDA`, offloaded == total, no `cpu_fallback`. Check whether the CLI's memory figure is the host's RAM or the container's limit (compare with the host record).
 - [ ] **Step 3: Capture** `nvidia-smi` and `nvidia-smi --query-gpu=…` output from the machine into `internal/hw/testdata/`, replacing Task 4's hand-written fixtures; re-run `go test ./internal/hw/` — Expected: PASS (fix parsers if real output differs).
 - [ ] **Step 4: Multi-GPU (when renting 2x 3090):** confirm `hardware.gpus` lists both and `settings.split_mode` is `layer`.
 - [ ] **Step 5: Checkpoint (maintainer):** shut the machine down; review results. **Step 6: Commit** (`Script rented NVIDIA GPU runs`); cut `v0.1.1` if parser fixes were needed.
