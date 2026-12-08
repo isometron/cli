@@ -193,7 +193,7 @@ args=(run --yes --llama-bench "$LLAMA_BENCH" --out "$RESULTS")
 "$ISOMETRON" "${args[@]}"
 
 # --- copy home -------------------------------------------------------------
-log "Done. Copy the results to your own machine with:"
+log "Done. To copy the results home, run this on YOUR computer (not on this machine):"
 if [ -n "${RUNPOD_PUBLIC_IP:-}" ] && [ -n "${RUNPOD_TCP_PORT_22:-}" ]; then
 	echo "  scp -P $RUNPOD_TCP_PORT_22 -r root@$RUNPOD_PUBLIC_IP:$RESULTS ."
 else

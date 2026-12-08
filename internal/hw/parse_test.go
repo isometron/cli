@@ -34,6 +34,20 @@ func TestParseNvidiaSMITwoGPUs(t *testing.T) {
 	}
 }
 
+// Captured on a RunPod RTX 4090 pod (2026-12-08).
+func TestParseNvidiaSMIRunPod4090(t *testing.T) {
+	gpus, driver, err := ParseNvidiaSMI(fixture(t, "nvidia-smi-query-4090.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gpus) != 1 || gpus[0].Name != "NVIDIA GeForce RTX 4090" || gpus[0].MemoryBytes != 25757220864 {
+		t.Errorf("gpus = %+v, want one RTX 4090 with 25757220864 bytes", gpus)
+	}
+	if driver != "595.112.07" {
+		t.Errorf("driver = %q, want 595.112.07", driver)
+	}
+}
+
 func TestParseNvidiaSMIRejectsGarbage(t *testing.T) {
 	if _, _, err := ParseNvidiaSMI("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver."); err == nil {
 		t.Error("want an error for unparseable nvidia-smi output")
@@ -41,8 +55,9 @@ func TestParseNvidiaSMIRejectsGarbage(t *testing.T) {
 }
 
 func TestParseCUDAVersion(t *testing.T) {
-	if got := ParseCUDAVersion(fixture(t, "nvidia-smi-header.txt")); got != "12.8" {
-		t.Errorf("CUDA version = %q, want 12.8", got)
+	// Real nvidia-smi output from a RunPod RTX 4090 pod (2026-12-08).
+	if got := ParseCUDAVersion(fixture(t, "nvidia-smi-header.txt")); got != "13.2" {
+		t.Errorf("CUDA version = %q, want 13.2", got)
 	}
 	if got := ParseCUDAVersion("no version here"); got != "" {
 		t.Errorf("CUDA version = %q, want empty", got)
