@@ -353,7 +353,7 @@ Decided with the maintainer (2026-12-07): tag **`v0.1.0-rc.1`** on this branch a
 - [x] **Step 3: Write `release.yml`:** on tag push `v*`, checkout with full history, set up Go, write `metadata.json`, run `goreleaser release --clean` with `GITHUB_TOKEN`. Update the README.
 - [x] **Step 4: Tag and push `v0.1.0-rc.1`** (approved by the maintainer).
 - [x] **Step 5: Verify the draft release:** `gh release download v0.1.0-rc.1` the darwin archive and `checksums.txt`, check the checksum, run `./isometron version` → `isometron 0.1.0-rc.1 (spec v0.1)`; run `./isometron models`; confirm `metadata.json` content. (The update-notice check against the real API moves to the final `v0.1.0`, because GitHub's "latest release" skips drafts and pre-releases.)
-- [ ] **Step 6: Checkpoint (maintainer):** review the draft release page and click Publish. **Step 7: Commit** (`Release builds with GoReleaser`).
+- [x] **Step 6: Checkpoint (maintainer):** review the draft release page and click Publish. **Step 7: Commit** (`Release builds with GoReleaser`).
 
 ---
 
