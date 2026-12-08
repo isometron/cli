@@ -22,7 +22,7 @@ Download the archive for your machine from the [releases page](https://github.co
 
 ```sh
 # macOS (Apple Silicon); for Linux use linux_amd64 or linux_arm64
-VERSION=0.1.0-rc.1
+VERSION=0.1.0-rc.2
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_darwin_arm64.tar.gz
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
 shasum -a 256 --ignore-missing -c checksums.txt
