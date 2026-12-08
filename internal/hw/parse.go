@@ -124,3 +124,23 @@ func lines(s string) []string {
 	}
 	return out
 }
+
+// ParseCgroupMemoryLimit reads a cgroup memory limit file (v2 memory.max or
+// v1 memory.limit_in_bytes). It returns false when there is no limit: "max",
+// or v1's near-2^63 "unlimited" value.
+func ParseCgroupMemoryLimit(s string) (int64, bool) {
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || n <= 0 || n >= 1<<62 {
+		return 0, false
+	}
+	return n, true
+}
+
+// EffectiveRAM is the memory a benchmark can use: the host's RAM, or a
+// container's memory limit when that is smaller.
+func EffectiveRAM(host, limit int64, limited bool) int64 {
+	if limited && limit < host {
+		return limit
+	}
+	return host
+}

@@ -89,6 +89,12 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if !acceptBuild(o, build, stdout, stderr) {
 		return 1
 	}
+	cacheDir := modelfiles.ModelsCacheDir()
+	if free, ok := modelfiles.FreeBytes(cacheDir); ok {
+		if w := diskSpaceWarning(modelfiles.DownloadSize(models, o.modelsDir), free, cacheDir); w != "" {
+			fmt.Fprint(stdout, w)
+		}
+	}
 	fmt.Fprintln(stdout)
 
 	// Ctrl-C stops the running llama-bench; finished models keep their result files.
@@ -254,6 +260,21 @@ func progressLine(modelID string, depth int, done *bench.DepthResult, now time.T
 	default:
 		return fmt.Sprintf("%s: depth %s error: %s", modelID, label, done.Reason)
 	}
+}
+
+// diskSpaceWarning warns before a run whose downloads won't all fit on disk.
+// Each download is checked again before it starts, so the run still does
+// every model that fits; this just says so up front.
+func diskSpaceWarning(need, free int64, dir string) string {
+	if need <= free {
+		return ""
+	}
+	return box(
+		fmt.Sprintf("WARNING: these models need %.1f GB of downloads; %.1f GB is free", float64(need)/1e9, float64(free)/1e9),
+		"in "+dir+".",
+		"Models that don't fit on disk will be skipped. Free up space,",
+		"set XDG_CACHE_HOME to a bigger disk, or use --models to run fewer.",
+	)
 }
 
 // selectModels resolves --models (or every model that fits), asking before

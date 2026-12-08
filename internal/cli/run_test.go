@@ -143,3 +143,15 @@ func TestProgressLines(t *testing.T) {
 		t.Errorf("error = %q, want %q", got, want)
 	}
 }
+
+func TestDiskSpaceWarning(t *testing.T) {
+	w := diskSpaceWarning(50.2e9, 18.1e9, "/root/.cache/isometron/models")
+	for _, want := range []string{"50.2 GB", "18.1 GB", "/root/.cache/isometron/models", "--models"} {
+		if !strings.Contains(w, want) {
+			t.Errorf("warning %q should mention %q", w, want)
+		}
+	}
+	if w := diskSpaceWarning(5e9, 18e9, "/x"); w != "" {
+		t.Errorf("enough space: want no warning, got %q", w)
+	}
+}

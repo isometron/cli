@@ -118,6 +118,6 @@ func (p *progressWriter) Write(b []byte) (int, error) {
 
 func (p *progressWriter) print() {
 	p.last = time.Now()
-	fmt.Fprintf(p.out, "\rDownloading %s: %.2f / %.2f GB (%d%%)   ",
+	fmt.Fprintf(p.out, "\r\x1b[KDownloading %s: %.2f / %.2f GB (%d%%)",
 		p.name, float64(p.done)/1e9, float64(p.total)/1e9, p.done*100/max(p.total, 1))
 }

@@ -116,3 +116,23 @@ func IsCached(m spec.Model, modelsDir string) bool {
 	}
 	return false
 }
+
+// ModelsCacheDir is where downloaded model files are kept.
+func ModelsCacheDir() string { return modelsCacheDir() }
+
+// DownloadSize returns how many bytes still need downloading for models that
+// have no verified copy yet, counting partial downloads already on disk.
+func DownloadSize(models []spec.Model, modelsDir string) int64 {
+	var total int64
+	for _, m := range models {
+		if IsCached(m, modelsDir) {
+			continue
+		}
+		need := m.GGUF.SizeBytes
+		if st, err := os.Stat(filepath.Join(modelsCacheDir(), m.GGUF.File+".part")); err == nil && st.Size() <= need {
+			need -= st.Size()
+		}
+		total += need
+	}
+	return total
+}

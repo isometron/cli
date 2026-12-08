@@ -128,3 +128,36 @@ func TestSummary(t *testing.T) {
 		})
 	}
 }
+
+func TestParseCgroupMemoryLimit(t *testing.T) {
+	cases := []struct {
+		in     string
+		want   int64
+		wantOK bool
+	}{
+		{"60999999488\n", 60999999488, true}, // RunPod pod, cgroup v1 (2026-12-08)
+		{"max\n", 0, false},                  // cgroup v2, no limit
+		{"9223372036854771712\n", 0, false},  // cgroup v1, no limit
+		{"", 0, false},
+		{"garbage", 0, false},
+	}
+	for _, c := range cases {
+		got, ok := ParseCgroupMemoryLimit(c.in)
+		if got != c.want || ok != c.wantOK {
+			t.Errorf("ParseCgroupMemoryLimit(%q) = %d, %v; want %d, %v", c.in, got, ok, c.want, c.wantOK)
+		}
+	}
+}
+
+func TestEffectiveRAMUsesSmallerContainerLimit(t *testing.T) {
+	const host = 134156652544
+	if got := EffectiveRAM(host, 60999999488, true); got != 60999999488 {
+		t.Errorf("limited container: got %d, want the 60999999488 limit", got)
+	}
+	if got := EffectiveRAM(host, 0, false); got != host {
+		t.Errorf("no limit: got %d, want host RAM", got)
+	}
+	if got := EffectiveRAM(host, 2*host, true); got != host {
+		t.Errorf("limit above host RAM: got %d, want host RAM", got)
+	}
+}

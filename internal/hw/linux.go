@@ -19,6 +19,15 @@ func Detect() (Machine, error) {
 	if m.RAMBytes == 0 {
 		return Machine{}, fmt.Errorf("could not read total memory from /proc/meminfo")
 	}
+	// In a container (RunPod, Vast.ai, Docker), /proc/meminfo shows the host's
+	// RAM; the container's cgroup limit is what the benchmark can really use.
+	for _, f := range []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"} {
+		if b, err := os.ReadFile(f); err == nil {
+			limit, ok := ParseCgroupMemoryLimit(string(b))
+			m.RAMBytes = EffectiveRAM(m.RAMBytes, limit, ok)
+			break
+		}
+	}
 	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
 		m.CPU = ParseCPUInfo(string(b))
 	}

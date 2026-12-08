@@ -223,3 +223,35 @@ func TestIsCachedOnlyForVerifiedFiles(t *testing.T) {
 		t.Error("verified download should be cached")
 	}
 }
+
+func TestDownloadSizeCountsOnlyMissingModels(t *testing.T) {
+	useTempCache(t)
+	fakeHF(t, testFile, nil)
+	m := testModel()
+	if got := DownloadSize([]spec.Model{m}, ""); got != m.GGUF.SizeBytes {
+		t.Errorf("before download: DownloadSize = %d, want %d", got, m.GGUF.SizeBytes)
+	}
+	if _, err := Download(context.Background(), m, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got := DownloadSize([]spec.Model{m}, ""); got != 0 {
+		t.Errorf("after download: DownloadSize = %d, want 0", got)
+	}
+}
+
+func TestFreeBytesOfMissingDirUsesParent(t *testing.T) {
+	free, ok := FreeBytes(filepath.Join(t.TempDir(), "not", "created", "yet"))
+	if !ok || free <= 0 {
+		t.Errorf("FreeBytes = %d, %v; want a positive size from the nearest existing parent", free, ok)
+	}
+}
+
+// Redrawing the progress line must clear what was there before, or leftovers
+// (such as arrow keys the terminal echoed) stay visible beside it.
+func TestProgressLineClearsRestOfLine(t *testing.T) {
+	var buf bytes.Buffer
+	(&progressWriter{out: &buf, name: "m", done: 1e9, total: 2e9}).print()
+	if !strings.HasPrefix(buf.String(), "\r\x1b[K") {
+		t.Errorf("progress line %q should start with \\r\\x1b[K", buf.String())
+	}
+}
