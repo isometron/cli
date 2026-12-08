@@ -109,8 +109,8 @@ else
 		curl -fL# --retry 3 -o "$cudart.part" "$LLAMA_URL/$cudart"; then
 		mv "$tarball.part" "$tarball"
 		mv "$cudart.part" "$cudart"
-		tar xzf "$tarball"
-		tar xzf "$cudart" --strip-components=1 -C "$LLAMA_DIR"
+		tar xzf "$tarball" --no-same-owner
+		tar xzf "$cudart" --no-same-owner --strip-components=1 -C "$LLAMA_DIR"
 		rm -f "$tarball" "$cudart"
 	else
 		rm -f "$tarball.part" "$cudart.part"
@@ -132,11 +132,11 @@ else
 	mkdir -p "$ISO_DIR"
 	(
 		cd "$ISO_DIR"
-		curl -fsSL --retry 3 -O "$base/$archive"
-		curl -fsSL --retry 3 -O "$base/checksums.txt"
-		sha256sum --ignore-missing -c checksums.txt
-		tar xzf "$archive"
-		rm -f "$archive"
+		curl -fsSL --retry 3 -O "$base/$archive" &&
+			curl -fsSL --retry 3 -O "$base/checksums.txt" &&
+			sha256sum --ignore-missing -c checksums.txt &&
+			tar xzf "$archive" --no-same-owner &&
+			rm -f "$archive"
 	) || {
 		rm -rf "$ISO_DIR"
 		die "could not download or verify isometron $ISO_VER"
