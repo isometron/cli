@@ -22,7 +22,7 @@ Download the archive for your machine from the [releases page](https://github.co
 
 ```sh
 # macOS (Apple Silicon); for Linux use linux_amd64 or linux_arm64
-VERSION=0.1.0-rc.2
+VERSION=0.1.0-rc.3
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_darwin_arm64.tar.gz
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
 shasum -a 256 --ignore-missing -c checksums.txt
@@ -51,7 +51,7 @@ It picks the standard models that fit your machine, downloads them (checked by S
 `scripts/rented-gpu.sh` sets up and runs everything on a rented Linux x86-64 GPU machine (RunPod, Vast.ai, or similar) whose NVIDIA driver supports CUDA 12.8 or newer. On the machine:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/isometron/cli/main/scripts/rented-gpu.sh
+curl -fsSLO https://raw.githubusercontent.com/isometron/cli/v0.1.0-rc.3/scripts/rented-gpu.sh
 chmod +x rented-gpu.sh
 tmux new -s bench          # so a dropped SSH connection doesn't stop the run
 ./rented-gpu.sh            # or: ./rented-gpu.sh --models qwen3-4b
