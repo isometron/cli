@@ -112,7 +112,7 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 			report(DepthResult{Depth: depth, Status: "did_not_fit", Reason: "out of memory"})
 			continue
 		case runErr != nil:
-			report(DepthResult{Depth: depth, Status: "error", Reason: fmt.Sprintf("llama-bench exited with status %d", exitErr.ExitCode())})
+			report(DepthResult{Depth: depth, Status: "error", Reason: failureReason(exitErr, stderr.String())})
 			continue
 		}
 
@@ -130,4 +130,43 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		}
 	}
 	return results, observed, raw.String(), nil
+}
+
+// failureReason says how llama-bench failed: its exit status, or the signal
+// that killed it (ggml aborts on CUDA errors, which Go reports as status -1),
+// followed by llama.cpp's own error line when there is one.
+func failureReason(exitErr *exec.ExitError, stderr string) string {
+	reason := fmt.Sprintf("llama-bench exited with status %d", exitErr.ExitCode())
+	if exitErr.ExitCode() == -1 {
+		reason = fmt.Sprintf("llama-bench crashed (%s)", exitErr.ProcessState)
+	}
+	if line := ErrorLine(stderr); line != "" {
+		reason += ": " + line
+	}
+	return reason
+}
+
+var (
+	backendErrorRE = regexp.MustCompile(`\b(CUDA|Vulkan|Metal|SYCL|HIP|ROCm) error\b|GGML_ASSERT`)
+	genericErrorRE = regexp.MustCompile(`(?i)\berror\b|\bfailed\b`)
+)
+
+const maxErrorLine = 200
+
+// ErrorLine returns the line of llama.cpp's log that best explains a failure:
+// the first backend error or assertion, else the first line mentioning an
+// error or failure, cut to 200 characters. It returns "" when none matches.
+func ErrorLine(log string) string {
+	lines := strings.Split(log, "\n")
+	for _, re := range []*regexp.Regexp{backendErrorRE, genericErrorRE} {
+		for _, l := range lines {
+			if l = strings.TrimSpace(l); re.MatchString(l) {
+				if r := []rune(l); len(r) > maxErrorLine {
+					return string(r[:maxErrorLine]) + "…"
+				}
+				return l
+			}
+		}
+	}
+	return ""
 }

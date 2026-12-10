@@ -215,8 +215,46 @@ func TestNonOOMFailureIsError(t *testing.T) {
 		t.Error("no depth ran, so observed settings should be nil")
 	}
 	for _, r := range results {
-		if r.Status != "error" || !strings.Contains(r.Reason, "exited with status 3") {
-			t.Errorf("depth %d = %+v, want error naming exit status 3", r.Depth, r)
+		if want := "llama-bench exited with status 3: error: failed to load model"; r.Status != "error" || r.Reason != want {
+			t.Errorf("depth %d = %+v, want error %q", r.Depth, r, want)
+		}
+	}
+}
+
+// A crash (here SIGABRT, as ggml_abort does after a CUDA error) names the
+// signal and llama.cpp's error line instead of Go's "exit status -1".
+func TestCrashNamesSignalAndErrorLine(t *testing.T) {
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/cuda-illegal-access.log" >&2; kill -ABRT $$`)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The signal's name comes from the OS ("aborted" on Linux, "abort trap" on macOS).
+	prefix, suffix := "llama-bench crashed (signal: ", "): CUDA error: an illegal memory access was encountered"
+	for _, r := range results {
+		if r.Status != "error" || !strings.HasPrefix(r.Reason, prefix) || !strings.HasSuffix(r.Reason, suffix) {
+			t.Errorf("depth %d = %+v, want error %q<signal>%q", r.Depth, r, prefix, suffix)
+		}
+	}
+}
+
+func TestErrorLine(t *testing.T) {
+	crash, err := os.ReadFile("testdata/cuda-illegal-access.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ name, log, want string }{
+		{"CUDA error beats later lines", string(crash), "CUDA error: an illegal memory access was encountered"},
+		{"backend error beats an earlier generic failure", "ggml_cuda_compute_forward: CONCAT failed\nCUDA error: an illegal memory access was encountered\n", "CUDA error: an illegal memory access was encountered"},
+		{"GGML_ASSERT", "load ok\n/src/ggml.c:123: GGML_ASSERT(n > 0) failed\n", "/src/ggml.c:123: GGML_ASSERT(n > 0) failed"},
+		{"error prefix", "llama_model_load: error loading model: bad magic\nerror: failed to load model\n", "llama_model_load: error loading model: bad magic"},
+		{"nothing recognisable", "some output\nmore output\n", ""},
+		{"long line is cut", "error: " + strings.Repeat("x", 300), "error: " + strings.Repeat("x", 193) + "…"},
+	}
+	for _, c := range cases {
+		if got := ErrorLine(c.log); got != c.want {
+			t.Errorf("%s: ErrorLine = %q, want %q", c.name, got, c.want)
 		}
 	}
 }
