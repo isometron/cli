@@ -59,6 +59,27 @@ tmux new -s bench          # so a dropped SSH connection doesn't stop the run
 
 It downloads llama.cpp's pinned CUDA build and the isometron release (checked against `checksums.txt`), saves a record of the host (GPU, driver, PCIe link, power limits, CPU, memory) next to the results, runs the benchmark, and prints the `scp` command to copy the results home. Running it again skips what is already done. When you're finished, terminate the machine: stopped machines still bill for disk.
 
+## Run on a Raspberry Pi
+
+Tested on a Raspberry Pi 5 (8 GB) with 64-bit Raspberry Pi OS (Debian 13). A 32-bit OS won't work. llama.cpp's Ubuntu arm64 build runs as is on Raspberry Pi OS, so there's nothing to compile:
+
+```sh
+VERSION=0.1.0-rc.3
+curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_linux_arm64.tar.gz
+curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+tar xzf isometron_${VERSION}_linux_arm64.tar.gz
+
+curl -LO https://github.com/ggml-org/llama.cpp/releases/download/b13041/llama-b13041-bin-ubuntu-arm64.tar.gz
+tar xzf llama-b13041-bin-ubuntu-arm64.tar.gz
+
+# nohup keeps it running if your SSH connection drops; follow along with: tail -f run.log
+LD_LIBRARY_PATH=$PWD/llama-b13041 nohup ./isometron run --yes \
+  --llama-bench $PWD/llama-b13041/llama-bench --models qwen3-4b > run.log 2>&1 &
+```
+
+It runs on the CPU, so it's slow: on a Pi 5, qwen3-4b takes about 5 minutes at depth 0 and 35 minutes at 8K. At 32K, the context needs more memory than 8 GB, so Linux stops llama-bench and the result records that depth as did not fit.
+
 ## Build from source
 
 Requires Go 1.26 or newer.
