@@ -111,6 +111,11 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		case runErr != nil && IsOutOfMemory(stderr.String()):
 			report(DepthResult{Depth: depth, Status: "did_not_fit", Reason: "out of memory"})
 			continue
+		case runErr != nil && ctx.Err() == nil && killedBySignalKill(exitErr):
+			// No message from llama.cpp: the system killed it for using too
+			// much memory. (Ctrl-C also kills it, but cancels ctx first.)
+			report(DepthResult{Depth: depth, Status: "did_not_fit", Reason: "out of memory (killed by the system)"})
+			continue
 		case runErr != nil:
 			report(DepthResult{Depth: depth, Status: "error", Reason: failureReason(exitErr, stderr.String())})
 			continue

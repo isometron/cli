@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func readFixture(t *testing.T, name string) string {
@@ -283,5 +284,34 @@ func TestRunModelReportsProgress(t *testing.T) {
 	want = "0 start,0 ok,8192 did_not_fit,32768 did_not_fit"
 	if got := strings.Join(events, ","); got != want {
 		t.Errorf("with max context 8192: events = %s, want %s (skipped depths report only their result)", got, want)
+	}
+}
+
+// Linux's OOM killer (and macOS under memory pressure) ends llama-bench with
+// SIGKILL and no message; that depth did not fit (seen at 32K on an 8 GB Pi 5).
+func TestKilledBySystemIsDidNotFit(t *testing.T) {
+	bin := fakeBench(t, fakeHelp+`kill -KILL $$`)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range results {
+		if r.Status != "did_not_fit" || r.Reason != "out of memory (killed by the system)" {
+			t.Errorf("depth %d = %+v, want did_not_fit (out of memory (killed by the system))", r.Depth, r)
+		}
+	}
+}
+
+// Ctrl-C cancels the context, which also SIGKILLs llama-bench: that is not
+// running out of memory.
+func TestCancelledRunIsNotDidNotFit(t *testing.T) {
+	bin := fakeBench(t, fakeHelp+`exec sleep 5`)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	results, _, _, _ := RunModel(ctx, bin, "/m.gguf", 262144, nil)
+	for _, r := range results {
+		if r.Status == "did_not_fit" {
+			t.Errorf("depth %d = %+v: a cancelled run must not be recorded as did_not_fit", r.Depth, r)
+		}
 	}
 }
