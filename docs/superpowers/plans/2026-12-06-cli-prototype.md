@@ -389,8 +389,8 @@ Decided with the maintainer (2026-12-07): the single-GPU run uses **RunPod Commu
 **Interfaces:**
 - Produces: `func ParseDeviceTreeModel(b []byte) string` (trims the trailing NUL), used by `Detect()` to set `Machine.Board` from `/proc/device-tree/model`.
 
-- [ ] **Step 1: Capture on the Pi:** `/proc/device-tree/model`, `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release`.
-- [ ] **Step 2: Failing tests:** `ParseDeviceTreeModel([]byte("Raspberry Pi 5 Model B Rev 1.0\x00"))` → `Raspberry Pi 5 Model B Rev 1.0`; `Summary()` for the Pi fixture → `Raspberry Pi 5 Model B Rev 1.0 (8 GB, CPU)`; `Checks` on a CPU-only machine never sets `cpu_fallback`.
-- [ ] **Step 3: Run** — FAIL. **Step 4: Implement.** **Step 5: Run** — PASS.
+- [x] **Step 1: Capture on the Pi:** `/proc/device-tree/model`, `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release`.
+- [x] **Step 2: Failing tests:** `ParseDeviceTreeModel([]byte("Raspberry Pi 5 Model B Rev 1.0\x00"))` → `Raspberry Pi 5 Model B Rev 1.0`; `Summary()` for the Pi fixture → `Raspberry Pi 5 Model B Rev 1.0 (8 GB, CPU)`; `Checks` on a CPU-only machine never sets `cpu_fallback`.
+- [x] **Step 3: Run** — FAIL. **Step 4: Implement.** **Step 5: Run** — PASS. (Real Pi: Raspberry Pi 5 Model B **Rev 1.1**, 8 GB, Raspberry Pi OS on Debian 13 trixie, so the tests expect Rev 1.1 and Debian 13. The real cpuinfo replaces the hand-written `cpuinfo-arm.txt`, serial zeroed. `cpu_fallback` on a CPU-only machine was already covered by `TestCPUFallbackFlag`.)
 - [ ] **Step 6: Real run (maintainer, Pi):** pinned `llama-<tag>-bin-ubuntu-arm64.tar.gz` (or a source build at the tag if the binary doesn't run on Raspberry Pi OS), then `isometron run --models qwen3-4b`. Expected: backend `CPU`, a result file, 32K may take a long time.
 - [ ] **Step 7: Checkpoint (maintainer). Step 8: Commit** (`Support Raspberry Pi`); release `v0.1.2` (same spec version, so a patch release).
