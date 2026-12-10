@@ -49,7 +49,10 @@ var versionRe = regexp.MustCompile(`version: (\S+) \(build (\d+), commit ([0-9a-
 
 // Probe reads llama-bench's version and confirms it supports context depth (-d).
 func Probe(path string) (Build, error) {
-	help, _ := exec.Command(path, "--help").CombinedOutput()
+	help, helpErr := exec.Command(path, "--help").CombinedOutput()
+	if !strings.Contains(string(help), "--n-depth") && helpErr != nil {
+		return Build{}, fmt.Errorf("llama-bench at %s failed to start (%v):\n%s", path, helpErr, lastLines(string(help), 3))
+	}
 	if !strings.Contains(string(help), "--n-depth") {
 		return Build{}, fmt.Errorf("%s is too old: it has no -d/--n-depth option. Install llama.cpp build %s from %s", path, PinnedBuild, ReleasesURL)
 	}
@@ -174,4 +177,18 @@ func ErrorLine(log string) string {
 		}
 	}
 	return ""
+}
+
+// lastLines returns the last n non-empty lines of s, indented for an error message.
+func lastLines(s string, n int) string {
+	var keep []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			keep = append(keep, "  "+l)
+		}
+	}
+	if len(keep) > n {
+		keep = keep[len(keep)-n:]
+	}
+	return strings.Join(keep, "\n")
 }

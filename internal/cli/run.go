@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -97,9 +98,19 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout)
 
-	// Ctrl-C stops the running llama-bench; finished models keep their result files.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// Ctrl-C or `kill` stops the running llama-bench; finished models keep
+	// their result files. After the first signal the default handling comes
+	// back, so a second Ctrl-C exits at once (e.g. during a long hash check).
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go func() { <-ctx.Done(); stop() }()
+	interrupted := func(id string) bool {
+		if ctx.Err() == nil {
+			return false
+		}
+		fmt.Fprintf(stderr, "%s: interrupted; no result file written\n", id)
+		return true
+	}
 	home, _ := os.UserHomeDir()
 
 	var rows []summary.Row
@@ -107,6 +118,10 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	failed := false
 	for _, m := range models {
 		path, err := prepare(ctx, m, o.modelsDir, stdout)
+		if interrupted(m.ID) {
+			failed = true
+			break
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", m.ID, err)
 			failed = true
@@ -124,15 +139,14 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, progressLine(m.ID, depth, done, now, now.Sub(depthStarted)))
 		}
 		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, progress)
+		if interrupted(m.ID) {
+			failed = true
+			break
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", m.ID, err)
 			failed = true
 			continue
-		}
-		if ctx.Err() != nil {
-			fmt.Fprintf(stderr, "%s: interrupted; no result file written\n", m.ID)
-			failed = true
-			break
 		}
 
 		r := result.New(machine, m, build, observed, results, rawLog, home, started)
@@ -200,8 +214,9 @@ func box(lines ...string) string {
 	return b.String()
 }
 
-// acceptBuild warns when llama-bench isn't the pinned build and asks whether to
-// continue (default no). Scripts (non-interactive or --yes) stop.
+// acceptBuild warns when llama-bench isn't the pinned build. The spec doesn't
+// enforce the pin (the build is recorded in every result), so scripts
+// (non-interactive or --yes) continue; at a terminal it asks (default no).
 func acceptBuild(o runOptions, build bench.Build, stdout, stderr io.Writer) bool {
 	got := "b" + strconv.Itoa(build.Number)
 	if got == bench.PinnedBuild {
@@ -212,7 +227,11 @@ func acceptBuild(o runOptions, build bench.Build, stdout, stderr io.Writer) bool
 		"Results from different builds may not be comparable.",
 		fmt.Sprintf("Install %s from %s and pass --llama-bench PATH.", bench.PinnedBuild, bench.ReleasesURL),
 	))
-	if prompt.Confirm(stdin, stdout, fmt.Sprintf("Continue with llama.cpp %s anyway?", got), isInteractive(), o.yes, false) {
+	if !isInteractive() || o.yes {
+		fmt.Fprintf(stdout, "Continuing with llama.cpp %s; the build is recorded in each result.\n", got)
+		return true
+	}
+	if prompt.Confirm(stdin, stdout, fmt.Sprintf("Continue with llama.cpp %s anyway?", got), true, false, false) {
 		return true
 	}
 	fmt.Fprintf(stderr, "Stopped. Run again with --llama-bench pointing to llama.cpp %s.\n", bench.PinnedBuild)

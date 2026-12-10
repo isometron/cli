@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -123,6 +124,20 @@ echo "version: 0.0.1 (build 4000, commit abcdef1)"`)
 	_, err := Probe(old)
 	if err == nil || !strings.Contains(err.Error(), "too old") {
 		t.Errorf("err = %v, want a 'too old' error", err)
+	}
+}
+
+// A llama-bench that can't start (missing library, blocked by macOS) is not
+// "too old": say it failed to start and show why.
+func TestProbeReportsBenchThatWontStart(t *testing.T) {
+	broken := fakeBench(t, `echo "llama-bench: error while loading shared libraries: libllama.so.1: cannot open shared object file: No such file or directory" >&2; exit 127`)
+	_, err := Probe(broken)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "too old") || !strings.Contains(msg, "failed to start") || !strings.Contains(msg, "libllama.so.1: cannot open shared object file") {
+		t.Errorf("err = %q, want 'failed to start' with the loader's message, not 'too old'", msg)
 	}
 }
 
@@ -313,5 +328,21 @@ func TestCancelledRunIsNotDidNotFit(t *testing.T) {
 		if r.Status == "did_not_fit" {
 			t.Errorf("depth %d = %+v: a cancelled run must not be recorded as did_not_fit", r.Depth, r)
 		}
+	}
+}
+
+// Once the run is cancelled, no further depth starts and RunModel says so.
+func TestCancelStopsLaterDepths(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "calls")
+	bin := fakeBench(t, fakeHelp+`echo run >> "`+marker+`"; exec sleep 5`)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	_, _, _, err := RunModel(ctx, bin, "/m.gguf", 262144, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	calls, _ := os.ReadFile(marker)
+	if n := strings.Count(string(calls), "\n"); n != 1 {
+		t.Errorf("llama-bench started %d times, want 1 (no depth after cancel)", n)
 	}
 }

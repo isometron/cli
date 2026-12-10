@@ -36,21 +36,17 @@ func noNetwork(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1") // any download attempt fails fast
 }
 
-func TestRunStopsOnUnpinnedBuild(t *testing.T) {
+// Non-interactive runs warn about a non-pinned build and carry on (here into a
+// download, which the test's dead proxy makes fail).
+func TestRunWarnsAndContinuesOnUnpinnedBuild(t *testing.T) {
 	noNetwork(t)
 	var out, errb bytes.Buffer
-	code := Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 12359)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 12359)}, &out, &errb)
 	all := out.String() + errb.String()
-	if code != 1 {
-		t.Errorf("exit code = %d, want 1", code)
-	}
-	for _, want := range []string{"WARNING: this is llama.cpp b12359; spec v0.1 flagship results use b13041.", "--llama-bench", "releases/tag/b13041"} {
+	for _, want := range []string{"WARNING: this is llama.cpp b12359; spec v0.1 flagship results use b13041.", "releases/tag/b13041", "Continuing with llama.cpp b12359", "downloading"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("output lacks %q:\n%s", want, all)
 		}
-	}
-	if strings.Contains(strings.ToLower(all), "downloading") {
-		t.Errorf("nothing should be downloaded after refusing the build:\n%s", all)
 	}
 }
 
@@ -153,5 +149,29 @@ func TestDiskSpaceWarning(t *testing.T) {
 	}
 	if w := diskSpaceWarning(5e9, 18e9, "/x"); w != "" {
 		t.Errorf("enough space: want no warning, got %q", w)
+	}
+}
+
+// Spec: "The CLI itself does not enforce the pin … it records the build so
+// mismatches are visible." Scripts warn and continue; at a terminal, asking
+// defaults to no.
+func TestOtherBuildWarnsAndContinuesInScripts(t *testing.T) {
+	other := bench.Build{Version: "1.1.1-dev", Number: 12000, Commit: "abc1234"}
+	for _, o := range []runOptions{{yes: true}, {}} { // --yes, and non-interactive
+		var out, errOut strings.Builder
+		if !acceptBuild(o, other, &out, &errOut) {
+			t.Errorf("yes=%v: acceptBuild = false, want true (warn and continue)", o.yes)
+		}
+		if !strings.Contains(out.String(), "WARNING: this is llama.cpp b12000") || !strings.Contains(out.String(), "Continuing with llama.cpp b12000") {
+			t.Errorf("yes=%v: output = %q, want the warning and 'Continuing with llama.cpp b12000'", o.yes, out.String())
+		}
+	}
+
+	isInteractive = func() bool { return true }
+	defer func() { isInteractive = func() bool { return false } }()
+	stdin = strings.NewReader("\n")
+	var out, errOut strings.Builder
+	if acceptBuild(runOptions{}, other, &out, &errOut) {
+		t.Error("interactive, Enter: acceptBuild = true, want false (default no)")
 	}
 }
