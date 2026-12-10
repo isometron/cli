@@ -1,0 +1,348 @@
+package bench
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func readFixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// fakeBench writes an executable shell script standing in for llama-bench.
+func fakeBench(t *testing.T, script string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "llama-bench")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const fakeHelp = `if [ "$1" = "--help" ]; then echo "  -d, --n-depth <n>   (default: 0)"; exit 0; fi
+if [ "$1" = "--version" ]; then echo "version: 1.1.1-dev (build 13041, commit 56354d960)" >&2; exit 0; fi
+`
+
+func TestMedianAndStddev(t *testing.T) {
+	xs := []float64{6863.1, 7147.55, 7136.37, 7115.79, 7237.21}
+	if got := Median(xs); got != 7136.37 {
+		t.Errorf("Median = %v, want 7136.37", got)
+	}
+	if got := SampleStddev(xs); math.Abs(got-140.340031) > 0.001 {
+		t.Errorf("SampleStddev = %v, want 140.340031", got)
+	}
+	if xs[0] != 6863.1 {
+		t.Error("Median must not reorder its input")
+	}
+}
+
+func TestParseBenchJSON(t *testing.T) {
+	pp, tg, s, err := ParseBenchJSON([]byte(readFixture(t, "ok.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pp.SamplesTPS) != 5 || len(tg.SamplesTPS) != 5 {
+		t.Fatalf("want 5 samples each, got %d and %d", len(pp.SamplesTPS), len(tg.SamplesTPS))
+	}
+	if pp.MedianTPS < 300 || pp.MedianTPS > 330 {
+		t.Errorf("PP median = %v, want ~312", pp.MedianTPS)
+	}
+	if tg.MedianTPS < 34 || tg.MedianTPS > 38 {
+		t.Errorf("TG median = %v, want ~35.8", tg.MedianTPS)
+	}
+	if s.Backend != "Metal" || s.TypeK != "f16" || s.TypeV != "f16" || s.Batch != 2048 || s.UBatch != 512 || s.Threads != 4 || s.SplitMode != "layer" {
+		t.Errorf("settings = %+v", s)
+	}
+}
+
+func TestParseBenchJSONRejectsEmpty(t *testing.T) {
+	if _, _, _, err := ParseBenchJSON([]byte("[]")); err == nil {
+		t.Error("want an error when PP and TG entries are missing")
+	}
+}
+
+func TestNormalizeBackend(t *testing.T) {
+	for in, want := range map[string]string{"MTL,BLAS": "Metal", "CUDA": "CUDA", "ROCm": "ROCm", "Vulkan": "Vulkan", "BLAS": "CPU", "CPU": "CPU", "": "CPU"} {
+		if got := normalizeBackend(in); got != want {
+			t.Errorf("normalizeBackend(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestParseLog(t *testing.T) {
+	o := ParseLog(readFixture(t, "ok.log"))
+	if o.LayersOffloaded != 37 || o.LayersTotal != 37 {
+		t.Errorf("offloaded %d/%d, want 37/37", o.LayersOffloaded, o.LayersTotal)
+	}
+	if !o.FlashAttention {
+		t.Error("flash attention should be enabled")
+	}
+	if ParseLog("llama_context: flash_attn            = disabled").FlashAttention {
+		t.Error("flash attention should be disabled")
+	}
+}
+
+func TestIsOutOfMemory(t *testing.T) {
+	if !IsOutOfMemory(readFixture(t, "oom.log")) {
+		t.Error("Metal OOM log not detected")
+	}
+	if IsOutOfMemory(readFixture(t, "ok.log")) {
+		t.Error("normal log detected as OOM")
+	}
+	for _, s := range []string{"CUDA error: out of memory", "ggml_backend_cuda_buffer_type_alloc_buffer: allocating 9000.00 MiB on device 0: cudaMalloc failed: out of memory", "failed to allocate buffer for kv cache", "ErrorOutOfDeviceMemory"} {
+		if !IsOutOfMemory(s) {
+			t.Errorf("%q not detected as OOM", s)
+		}
+	}
+}
+
+func TestProbe(t *testing.T) {
+	b, err := Probe(fakeBench(t, fakeHelp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Version != "1.1.1-dev" || b.Number != 13041 || b.Commit != "56354d960" {
+		t.Errorf("Probe = %+v", b)
+	}
+}
+
+func TestRejectsBenchWithoutDepthFlag(t *testing.T) {
+	old := fakeBench(t, `if [ "$1" = "--help" ]; then echo "  -p, --n-prompt <n>"; exit 0; fi
+echo "version: 0.0.1 (build 4000, commit abcdef1)"`)
+	_, err := Probe(old)
+	if err == nil || !strings.Contains(err.Error(), "too old") {
+		t.Errorf("err = %v, want a 'too old' error", err)
+	}
+}
+
+// A llama-bench that can't start (missing library, blocked by macOS) is not
+// "too old": say it failed to start and show why.
+func TestProbeReportsBenchThatWontStart(t *testing.T) {
+	broken := fakeBench(t, `echo "llama-bench: error while loading shared libraries: libllama.so.1: cannot open shared object file: No such file or directory" >&2; exit 127`)
+	_, err := Probe(broken)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "too old") || !strings.Contains(msg, "failed to start") || !strings.Contains(msg, "libllama.so.1: cannot open shared object file") {
+		t.Errorf("err = %q, want 'failed to start' with the loader's message, not 'too old'", msg)
+	}
+}
+
+func TestFindLlamaBenchMissing(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, err := Find("")
+	if err == nil || !strings.Contains(err.Error(), PinnedBuild) {
+		t.Errorf("err = %v, want it to name the pinned build %s", err, PinnedBuild)
+	}
+	if _, err := Find(filepath.Join(t.TempDir(), "nope")); err == nil {
+		t.Error("want an error for a missing --llama-bench path")
+	}
+}
+
+func TestPinnedBuildMatchesScript(t *testing.T) {
+	b, err := os.ReadFile("../../scripts/llama-cpp-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(b)); got != PinnedBuild {
+		t.Errorf("scripts/llama-cpp-version = %q, PinnedBuild = %q", got, PinnedBuild)
+	}
+}
+
+func TestRunModelOK(t *testing.T) {
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/ok.json"; cat "`+dir+`/ok.log" >&2`)
+	results, obs, raw, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 3 {
+		t.Fatalf("got %d depth results, want 3", len(results))
+	}
+	for i, d := range []int{0, 8192, 32768} {
+		if results[i].Depth != d || results[i].Status != "ok" || results[i].PP == nil || results[i].TG == nil {
+			t.Errorf("result %d = %+v", i, results[i])
+		}
+	}
+	if obs == nil || obs.LayersOffloaded != 37 || !obs.FlashAttention || obs.Backend != "Metal" {
+		t.Errorf("observed = %+v", obs)
+	}
+	if !strings.Contains(raw, "offloaded 37/37 layers") || !strings.Contains(raw, "-d 32768") {
+		t.Error("raw log should contain each depth's command and output")
+	}
+}
+
+func TestMaxContextPrecheck(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "called")
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`echo "$@" >> "`+marker+`"; cat "`+dir+`/ok.json"`)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 8192, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results[0].Status != "ok" {
+		t.Errorf("depth 0 = %+v, want ok", results[0])
+	}
+	for _, r := range results[1:] {
+		if r.Status != "did_not_fit" || r.Reason != "exceeds model max context" {
+			t.Errorf("depth %d = %+v, want did_not_fit (exceeds model max context)", r.Depth, r)
+		}
+	}
+	calls, _ := os.ReadFile(marker)
+	if n := strings.Count(string(calls), "\n"); n != 1 {
+		t.Errorf("llama-bench called %d times, want 1 (depths beyond max context are skipped)", n)
+	}
+}
+
+func TestRunModelOutOfMemoryIsDidNotFit(t *testing.T) {
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/oom.log" >&2; exit 1`)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range results {
+		if r.Status != "did_not_fit" || r.Reason != "out of memory" {
+			t.Errorf("depth %d = %+v, want did_not_fit (out of memory)", r.Depth, r)
+		}
+	}
+}
+
+func TestNonOOMFailureIsError(t *testing.T) {
+	bin := fakeBench(t, fakeHelp+`echo "error: failed to load model" >&2; exit 3`)
+	results, obs, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obs != nil {
+		t.Error("no depth ran, so observed settings should be nil")
+	}
+	for _, r := range results {
+		if want := "llama-bench exited with status 3: error: failed to load model"; r.Status != "error" || r.Reason != want {
+			t.Errorf("depth %d = %+v, want error %q", r.Depth, r, want)
+		}
+	}
+}
+
+// A crash (here SIGABRT, as ggml_abort does after a CUDA error) names the
+// signal and llama.cpp's error line instead of Go's "exit status -1".
+func TestCrashNamesSignalAndErrorLine(t *testing.T) {
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/cuda-illegal-access.log" >&2; kill -ABRT $$`)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The signal's name comes from the OS ("aborted" on Linux, "abort trap" on macOS).
+	prefix, suffix := "llama-bench crashed (signal: ", "): CUDA error: an illegal memory access was encountered"
+	for _, r := range results {
+		if r.Status != "error" || !strings.HasPrefix(r.Reason, prefix) || !strings.HasSuffix(r.Reason, suffix) {
+			t.Errorf("depth %d = %+v, want error %q<signal>%q", r.Depth, r, prefix, suffix)
+		}
+	}
+}
+
+func TestErrorLine(t *testing.T) {
+	crash, err := os.ReadFile("testdata/cuda-illegal-access.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ name, log, want string }{
+		{"CUDA error beats later lines", string(crash), "CUDA error: an illegal memory access was encountered"},
+		{"backend error beats an earlier generic failure", "ggml_cuda_compute_forward: CONCAT failed\nCUDA error: an illegal memory access was encountered\n", "CUDA error: an illegal memory access was encountered"},
+		{"GGML_ASSERT", "load ok\n/src/ggml.c:123: GGML_ASSERT(n > 0) failed\n", "/src/ggml.c:123: GGML_ASSERT(n > 0) failed"},
+		{"error prefix", "llama_model_load: error loading model: bad magic\nerror: failed to load model\n", "llama_model_load: error loading model: bad magic"},
+		{"nothing recognisable", "some output\nmore output\n", ""},
+		{"long line is cut", "error: " + strings.Repeat("x", 300), "error: " + strings.Repeat("x", 193) + "…"},
+	}
+	for _, c := range cases {
+		if got := ErrorLine(c.log); got != c.want {
+			t.Errorf("%s: ErrorLine = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestRunModelReportsProgress(t *testing.T) {
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/ok.json"`)
+	var events []string
+	progress := func(depth int, done *DepthResult) {
+		if done == nil {
+			events = append(events, fmt.Sprintf("%d start", depth))
+		} else {
+			events = append(events, fmt.Sprintf("%d %s", depth, done.Status))
+		}
+	}
+	if _, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, progress); err != nil {
+		t.Fatal(err)
+	}
+	want := "0 start,0 ok,8192 start,8192 ok,32768 start,32768 ok"
+	if got := strings.Join(events, ","); got != want {
+		t.Errorf("events = %s, want %s", got, want)
+	}
+
+	events = nil
+	RunModel(context.Background(), bin, "/m.gguf", 8192, progress)
+	want = "0 start,0 ok,8192 did_not_fit,32768 did_not_fit"
+	if got := strings.Join(events, ","); got != want {
+		t.Errorf("with max context 8192: events = %s, want %s (skipped depths report only their result)", got, want)
+	}
+}
+
+// Linux's OOM killer (and macOS under memory pressure) ends llama-bench with
+// SIGKILL and no message; that depth did not fit (seen at 32K on an 8 GB Pi 5).
+func TestKilledBySystemIsDidNotFit(t *testing.T) {
+	bin := fakeBench(t, fakeHelp+`kill -KILL $$`)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range results {
+		if r.Status != "did_not_fit" || r.Reason != "out of memory (killed by the system)" {
+			t.Errorf("depth %d = %+v, want did_not_fit (out of memory (killed by the system))", r.Depth, r)
+		}
+	}
+}
+
+// Ctrl-C cancels the context, which also SIGKILLs llama-bench: that is not
+// running out of memory.
+func TestCancelledRunIsNotDidNotFit(t *testing.T) {
+	bin := fakeBench(t, fakeHelp+`exec sleep 5`)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	results, _, _, _ := RunModel(ctx, bin, "/m.gguf", 262144, nil)
+	for _, r := range results {
+		if r.Status == "did_not_fit" {
+			t.Errorf("depth %d = %+v: a cancelled run must not be recorded as did_not_fit", r.Depth, r)
+		}
+	}
+}
+
+// Once the run is cancelled, no further depth starts and RunModel says so.
+func TestCancelStopsLaterDepths(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "calls")
+	bin := fakeBench(t, fakeHelp+`echo run >> "`+marker+`"; exec sleep 5`)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	_, _, _, err := RunModel(ctx, bin, "/m.gguf", 262144, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	calls, _ := os.ReadFile(marker)
+	if n := strings.Count(string(calls), "\n"); n != 1 {
+		t.Errorf("llama-bench started %d times, want 1 (no depth after cancel)", n)
+	}
+}

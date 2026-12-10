@@ -1,0 +1,354 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/isometron/cli/internal/bench"
+	"github.com/isometron/cli/internal/fit"
+	"github.com/isometron/cli/internal/hw"
+	"github.com/isometron/cli/internal/modelfiles"
+	"github.com/isometron/cli/internal/prompt"
+	"github.com/isometron/cli/internal/result"
+	"github.com/isometron/cli/internal/spec"
+	"github.com/isometron/cli/internal/summary"
+	"github.com/isometron/cli/internal/update"
+	"github.com/isometron/cli/internal/version"
+)
+
+// stdin and isInteractive are variables so tests can replace them.
+var (
+	stdin         io.Reader = os.Stdin
+	isInteractive           = prompt.StdinIsTerminal
+)
+
+type runOptions struct {
+	models        string
+	modelsDir     string
+	out           string
+	llamaBench    string
+	noUpdateCheck bool
+	yes           bool
+}
+
+func runRun(args []string, stdout, stderr io.Writer) int {
+	var o runOptions
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&o.models, "models", "", "comma-separated model IDs (default: every standard model that fits)")
+	fs.StringVar(&o.modelsDir, "models-dir", os.Getenv("ISOMETRON_MODELS_DIR"), "folder with model files you already have (env ISOMETRON_MODELS_DIR)")
+	fs.StringVar(&o.out, "out", "isometron-results", "folder for result files")
+	fs.StringVar(&o.llamaBench, "llama-bench", "", "path to llama-bench (default: llama-bench on PATH)")
+	fs.BoolVar(&o.noUpdateCheck, "no-update-check", os.Getenv("ISOMETRON_NO_UPDATE_CHECK") == "1", "skip checking for a newer CLI")
+	fs.BoolVar(&o.yes, "yes", false, "answer every question with its default (for scripts)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	if !o.noUpdateCheck && !checkForUpdate(o, stdout) {
+		return 1
+	}
+
+	machine, err := hw.Detect()
+	if err != nil {
+		fmt.Fprintf(stderr, "Could not detect this machine: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Machine: %s, %s %s\n\n", machine.Summary(), machine.OS, machine.OSVersion)
+
+	models, err := selectModels(o, machine, stdout)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if len(models) == 0 {
+		fmt.Fprintln(stdout, "No models to run.")
+		return 1
+	}
+
+	benchPath, err := bench.Find(o.llamaBench)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	build, err := bench.Probe(benchPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "llama.cpp %s (build %d, commit %s) at %s\n", build.Version, build.Number, build.Commit, benchPath)
+	if !acceptBuild(o, build, stdout, stderr) {
+		return 1
+	}
+	cacheDir := modelfiles.ModelsCacheDir()
+	if free, ok := modelfiles.FreeBytes(cacheDir); ok {
+		if w := diskSpaceWarning(modelfiles.DownloadSize(models, o.modelsDir), free, cacheDir); w != "" {
+			fmt.Fprint(stdout, w)
+		}
+	}
+	fmt.Fprintln(stdout)
+
+	// Ctrl-C or `kill` stops the running llama-bench; finished models keep
+	// their result files. After the first signal the default handling comes
+	// back, so a second Ctrl-C exits at once (e.g. during a long hash check).
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() { <-ctx.Done(); stop() }()
+	interrupted := func(id string) bool {
+		if ctx.Err() == nil {
+			return false
+		}
+		fmt.Fprintf(stderr, "%s: interrupted; no result file written\n", id)
+		return true
+	}
+	home, _ := os.UserHomeDir()
+
+	var rows []summary.Row
+	var notes []string
+	failed := false
+	for _, m := range models {
+		path, err := prepare(ctx, m, o.modelsDir, stdout)
+		if interrupted(m.ID) {
+			failed = true
+			break
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", m.ID, err)
+			failed = true
+			continue
+		}
+
+		fmt.Fprintf(stdout, "%s: benchmarking at depths 0, 8K, 32K. 32K takes the longest (up to an hour for larger models).\n", m.ID)
+		started := time.Now()
+		var depthStarted time.Time
+		progress := func(depth int, done *bench.DepthResult) {
+			now := time.Now()
+			if done == nil {
+				depthStarted = now
+			}
+			fmt.Fprintln(stdout, progressLine(m.ID, depth, done, now, now.Sub(depthStarted)))
+		}
+		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, progress)
+		if interrupted(m.ID) {
+			failed = true
+			break
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", m.ID, err)
+			failed = true
+			continue
+		}
+
+		r := result.New(machine, m, build, observed, results, rawLog, home, started)
+		file, err := result.Write(r, o.out)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: writing result: %v\n", m.ID, err)
+			failed = true
+			continue
+		}
+		fmt.Fprintf(stdout, "%s: done in %s, saved %s\n", m.ID, time.Since(started).Round(time.Second), file)
+
+		for _, f := range r.Flags {
+			if f == result.FlagCPUFallback {
+				fmt.Fprint(stdout, cpuFallbackBox(m.ID, observed))
+			}
+		}
+		for _, w := range r.Warnings {
+			if w == result.WarnUnstable {
+				notes = append(notes, fmt.Sprintf("%s: unstable (a metric varied by more than 10%% across the 5 runs; close other apps and run again)", m.ID))
+			}
+		}
+		row := summary.Row{ModelID: m.ID, Results: results}
+		if observed != nil {
+			row.Backend = observed.Backend
+		}
+		rows = append(rows, row)
+	}
+
+	if len(rows) > 0 {
+		fmt.Fprintln(stdout)
+		fmt.Fprint(stdout, summary.Table(machine, build, rows))
+		for _, n := range notes {
+			fmt.Fprintln(stdout, "Warning: "+n)
+		}
+		fmt.Fprintf(stdout, "\nResults saved to %s\n", o.out)
+	}
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+// cpuFallbackBox is the loud warning for a machine with a GPU that ran on the CPU.
+func cpuFallbackBox(modelID string, o *bench.Observed) string {
+	return box(
+		"WARNING: "+modelID+" did not run fully on the GPU",
+		fmt.Sprintf("backend %s, %d/%d layers on the GPU", o.Backend, o.LayersOffloaded, o.LayersTotal),
+		"This result is flagged cpu_fallback and won't be compared.",
+		"Check that llama.cpp was built with GPU support.",
+	)
+}
+
+// box draws lines inside an ASCII frame so a warning stands out.
+func box(lines ...string) string {
+	width := 0
+	for _, l := range lines {
+		width = max(width, utf8.RuneCountInString(l))
+	}
+	var b strings.Builder
+	b.WriteString("+" + strings.Repeat("-", width+2) + "+\n")
+	for _, l := range lines {
+		fmt.Fprintf(&b, "| %s%s |\n", l, strings.Repeat(" ", width-utf8.RuneCountInString(l)))
+	}
+	b.WriteString("+" + strings.Repeat("-", width+2) + "+\n")
+	return b.String()
+}
+
+// acceptBuild warns when llama-bench isn't the pinned build. The spec doesn't
+// enforce the pin (the build is recorded in every result), so scripts
+// (non-interactive or --yes) continue; at a terminal it asks (default no).
+func acceptBuild(o runOptions, build bench.Build, stdout, stderr io.Writer) bool {
+	got := "b" + strconv.Itoa(build.Number)
+	if got == bench.PinnedBuild {
+		return true
+	}
+	fmt.Fprint(stdout, box(
+		fmt.Sprintf("WARNING: this is llama.cpp %s; spec v%s flagship results use %s.", got, spec.Version, bench.PinnedBuild),
+		"Results from different builds may not be comparable.",
+		fmt.Sprintf("Install %s from %s and pass --llama-bench PATH.", bench.PinnedBuild, bench.ReleasesURL),
+	))
+	if !isInteractive() || o.yes {
+		fmt.Fprintf(stdout, "Continuing with llama.cpp %s; the build is recorded in each result.\n", got)
+		return true
+	}
+	if prompt.Confirm(stdin, stdout, fmt.Sprintf("Continue with llama.cpp %s anyway?", got), true, false, false) {
+		return true
+	}
+	fmt.Fprintf(stderr, "Stopped. Run again with --llama-bench pointing to llama.cpp %s.\n", bench.PinnedBuild)
+	return false
+}
+
+// updateAPIBase is a variable so tests can point it at a fake server.
+var updateAPIBase = update.DefaultAPIBase
+
+// checkForUpdate prints a notice when a newer CLI exists and asks whether to
+// continue (default no). Scripts (non-interactive or --yes) continue.
+// It returns false only when the user chose to stop.
+func checkForUpdate(o runOptions, stdout io.Writer) bool {
+	n, _ := update.Check(context.Background(), version.Version, updateAPIBase, modelfiles.CacheDir(), time.Now())
+	if n == nil {
+		return true
+	}
+	fmt.Fprintf(stdout, "This CLI is out of date: you have v%s, and v%s is available.\n", version.Version, n.Latest)
+	fmt.Fprintf(stdout, "Download: %s\n", n.URL)
+	if n.LatestSpec != "" && n.LatestSpec != spec.Version {
+		fmt.Fprintf(stdout, "The new version uses spec v%s. Results from v%s won't be compared with v%s results.\n", n.LatestSpec, spec.Version, n.LatestSpec)
+	}
+	if !isInteractive() || o.yes {
+		fmt.Fprintln(stdout, "Continuing (non-interactive).")
+		fmt.Fprintln(stdout)
+		return true
+	}
+	if prompt.Confirm(stdin, stdout, fmt.Sprintf("Continue with v%s anyway?", version.Version), true, false, false) {
+		fmt.Fprintln(stdout)
+		return true
+	}
+	return false
+}
+
+// progressLine is one line of per-depth progress: a start (done == nil) or a result.
+func progressLine(modelID string, depth int, done *bench.DepthResult, now time.Time, took time.Duration) string {
+	label := summary.DepthLabel(depth)
+	switch {
+	case done == nil:
+		return fmt.Sprintf("%s: depth %s started (%s)", modelID, label, now.Format("15:04"))
+	case done.Status == "ok":
+		return fmt.Sprintf("%s: depth %s done in %s: PP %s, TG %s", modelID, label, took.Round(time.Second), summary.FormatMetric(done.PP), summary.FormatMetric(done.TG))
+	case done.Status == "did_not_fit":
+		return fmt.Sprintf("%s: depth %s did not fit (%s)", modelID, label, done.Reason)
+	default:
+		return fmt.Sprintf("%s: depth %s error: %s", modelID, label, done.Reason)
+	}
+}
+
+// diskSpaceWarning warns before a run whose downloads won't all fit on disk.
+// Each download is checked again before it starts, so the run still does
+// every model that fits; this just says so up front.
+func diskSpaceWarning(need, free int64, dir string) string {
+	if need <= free {
+		return ""
+	}
+	return box(
+		fmt.Sprintf("WARNING: these models need %.1f GB of downloads; %.1f GB is free", float64(need)/1e9, float64(free)/1e9),
+		"in "+dir+".",
+		"Models that don't fit on disk will be skipped. Free up space,",
+		"set XDG_CACHE_HOME to a bigger disk, or use --models to run fewer.",
+	)
+}
+
+// selectModels resolves --models (or every model that fits), asking before
+// running a requested model that likely won't fit.
+func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Model, error) {
+	usable := fit.UsableMemory(machine)
+	if o.models == "" {
+		var fitting []spec.Model
+		for _, m := range spec.Models() {
+			if fit.Fits(m, usable) {
+				fitting = append(fitting, m)
+			}
+		}
+		return fitting, nil
+	}
+
+	var chosen []spec.Model
+	for _, id := range strings.Split(o.models, ",") {
+		id = strings.TrimSpace(id)
+		m, ok := spec.ByID(id)
+		if !ok {
+			var ids []string
+			for _, sm := range spec.Models() {
+				ids = append(ids, sm.ID)
+			}
+			return nil, fmt.Errorf("unknown model %q; valid IDs: %s", id, strings.Join(ids, ", "))
+		}
+		if !fit.Fits(m, usable) {
+			q := fmt.Sprintf("%s likely won't fit (needs ~%.1f GB, you have %.1f GB usable). Continue?",
+				m.ID, float64(fit.Required(m))/1e9, float64(usable)/1e9)
+			if !prompt.Confirm(stdin, stdout, q, isInteractive(), o.yes, false) {
+				if !isInteractive() || o.yes {
+					fmt.Fprintln(stdout, q+" no")
+				}
+				fmt.Fprintf(stdout, "Skipping %s.\n", m.ID)
+				continue
+			}
+		}
+		chosen = append(chosen, m)
+	}
+	return chosen, nil
+}
+
+// prepare finds a verified copy of the model's file or downloads it.
+func prepare(ctx context.Context, m spec.Model, modelsDir string, stdout io.Writer) (string, error) {
+	path, ok, err := modelfiles.Locate(m, modelsDir)
+	var hm *modelfiles.HashMismatchError
+	if errors.As(err, &hm) {
+		return "", fmt.Errorf("%v\nThis file won't be used. Remove or replace it, or run without --models-dir to download the pinned file", err)
+	}
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		return path, nil
+	}
+	return modelfiles.Download(ctx, m, stdout)
+}

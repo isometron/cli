@@ -1,0 +1,44 @@
+# GoReleaser v2 config. The release workflow (.github/workflows/release.yml)
+# runs this on every v* tag. Try it locally without publishing:
+#   goreleaser release --snapshot --clean
+version: 2
+
+project_name: isometron
+
+builds:
+  - id: isometron
+    main: .
+    binary: isometron
+    env:
+      - CGO_ENABLED=0
+    targets:
+      - darwin_arm64
+      - linux_amd64
+      - linux_arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/isometron/cli/internal/version.Version={{ .Version }}
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  disable: true
+
+release:
+  # A person reviews the release page and clicks Publish.
+  draft: true
+  # Tags with a suffix (v0.1.0-rc.1) are marked pre-release.
+  prerelease: auto
+  # metadata.json is written by the release workflow before GoReleaser runs.
+  # The CLI's update check reads it.
+  extra_files:
+    - glob: ./metadata.json

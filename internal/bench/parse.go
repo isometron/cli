@@ -1,0 +1,147 @@
+package bench
+
+// Log lines this package relies on, confirmed against llama.cpp build b13041
+// (official macOS arm64 binary) on an Apple M4 with `-v`:
+//
+//	load_tensors: offloaded 37/37 layers to GPU
+//	llama_context: flash_attn            = enabled
+//	error: Insufficient Memory (00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory)   (Metal OOM)
+//	llama_bench: error: failed to run depth                                             (exit status 1)
+//
+// Threads, KV-cache types, batch sizes, split mode and backend come from the
+// JSON output, which reports them correctly. n_gpu_layers and flash_attn in
+// the JSON are the requested values, so the actual ones come from the log.
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/isometron/cli/internal/spec"
+)
+
+// Metric is one measured speed: median and sample standard deviation of the
+// samples, in tokens per second.
+type Metric struct {
+	MedianTPS  float64
+	StddevTPS  float64
+	SamplesTPS []float64
+}
+
+// Observed are the settings the runtime actually used.
+type Observed struct {
+	Backend                      string
+	LayersOffloaded, LayersTotal int
+	FlashAttention               bool
+	TypeK, TypeV                 string
+	Batch, UBatch, Threads       int
+	SplitMode                    string
+}
+
+type benchEntry struct {
+	NPrompt   int       `json:"n_prompt"`
+	NGen      int       `json:"n_gen"`
+	Backends  string    `json:"backends"`
+	NBatch    int       `json:"n_batch"`
+	NUBatch   int       `json:"n_ubatch"`
+	NThreads  int       `json:"n_threads"`
+	TypeK     string    `json:"type_k"`
+	TypeV     string    `json:"type_v"`
+	SplitMode string    `json:"split_mode"`
+	SamplesTS []float64 `json:"samples_ts"`
+}
+
+// ParseBenchJSON reads llama-bench's JSON output for one depth: the PP entry
+// (n_prompt 512, n_gen 0), the TG entry (n_prompt 0, n_gen 128), and the
+// settings it reports.
+func ParseBenchJSON(stdout []byte) (pp, tg Metric, settings Observed, err error) {
+	var entries []benchEntry
+	if err := json.Unmarshal(stdout, &entries); err != nil {
+		return Metric{}, Metric{}, Observed{}, fmt.Errorf("unreadable llama-bench output: %w", err)
+	}
+	var havePP, haveTG bool
+	for _, e := range entries {
+		switch {
+		case e.NPrompt == spec.PromptTokens && e.NGen == 0:
+			pp, havePP = metric(e.SamplesTS), true
+		case e.NPrompt == 0 && e.NGen == spec.GenTokens:
+			tg, haveTG = metric(e.SamplesTS), true
+		default:
+			continue
+		}
+		settings = Observed{
+			Backend: normalizeBackend(e.Backends), TypeK: e.TypeK, TypeV: e.TypeV,
+			Batch: e.NBatch, UBatch: e.NUBatch, Threads: e.NThreads, SplitMode: e.SplitMode,
+		}
+	}
+	if !havePP || !haveTG {
+		return Metric{}, Metric{}, Observed{}, fmt.Errorf("llama-bench output is missing the PP or TG result")
+	}
+	return pp, tg, settings, nil
+}
+
+func metric(samples []float64) Metric {
+	return Metric{MedianTPS: Median(samples), StddevTPS: SampleStddev(samples), SamplesTPS: samples}
+}
+
+// normalizeBackend turns llama-bench's backend list (e.g. "MTL,BLAS") into
+// one name: CUDA, Metal, ROCm, Vulkan, SYCL or CPU.
+func normalizeBackend(backends string) string {
+	b := strings.ToUpper(backends)
+	switch {
+	case strings.Contains(b, "CUDA"):
+		return "CUDA"
+	case strings.Contains(b, "MTL"), strings.Contains(b, "METAL"):
+		return "Metal"
+	case strings.Contains(b, "ROCM"), strings.Contains(b, "HIP"):
+		return "ROCm"
+	case strings.Contains(b, "VULKAN"):
+		return "Vulkan"
+	case strings.Contains(b, "SYCL"):
+		return "SYCL"
+	default:
+		return "CPU"
+	}
+}
+
+var (
+	offloadedRe = regexp.MustCompile(`offloaded (\d+)/(\d+) layers to GPU`)
+	flashAttnRe = regexp.MustCompile(`flash_attn\s*=\s*(\w+)`)
+)
+
+// ParseLog reads the layers actually offloaded and whether flash attention
+// was actually enabled from llama-bench's verbose log.
+func ParseLog(stderr string) Observed {
+	var o Observed
+	if m := offloadedRe.FindStringSubmatch(stderr); m != nil {
+		o.LayersOffloaded, _ = strconv.Atoi(m[1])
+		o.LayersTotal, _ = strconv.Atoi(m[2])
+	}
+	if m := flashAttnRe.FindStringSubmatch(stderr); m != nil {
+		o.FlashAttention = m[1] == "enabled" || m[1] == "1" || m[1] == "true"
+	}
+	return o
+}
+
+var oomMarkers = []string{
+	"out of memory",
+	"outofmemory",
+	"insufficient memory",
+	"failed to allocate",
+	"unable to allocate",
+	"erroroutofdevicememory",
+}
+
+// IsOutOfMemory reports whether a failed run's log shows an out-of-memory error
+// (Metal, CUDA, Vulkan or a failed allocation).
+func IsOutOfMemory(stderr string) bool {
+	s := strings.ToLower(stderr)
+	for _, m := range oomMarkers {
+		if strings.Contains(s, m) {
+			return true
+		}
+	}
+	return false
+}

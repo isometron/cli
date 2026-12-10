@@ -1,0 +1,8 @@
+processor	: 0
+vendor_id	: AuthenticAMD
+model name	: AMD EPYC 7742 64-Core Processor
+cpu MHz		: 2250.000
+
+processor	: 1
+vendor_id	: AuthenticAMD
+model name	: AMD EPYC 7742 64-Core Processor

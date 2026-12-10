@@ -1,0 +1,25 @@
+llama_kv_cache: layer  30: dev = CUDA1
+llama_kv_cache: layer  31: dev = CUDA1
+llama_kv_cache: layer  32: dev = CUDA1
+llama_kv_cache: layer  33: dev = CUDA1
+llama_kv_cache: layer  34: dev = CUDA1
+llama_kv_cache: layer  35: dev = CUDA1
+llama_kv_cache:      CUDA0 KV buffer size =    38.00 MiB
+CUDA error: an illegal memory access was encountered
+  current device: 1, in function ggml_backend_cuda_buffer_clear at /__w/llama.cpp/llama.cpp/ggml/src/ggml-cuda/ggml-cuda.cu:1248
+  cudaStreamSynchronize(((cudaStream_t)0x2))
+/__w/llama.cpp/llama.cpp/ggml/src/ggml-cuda/ggml-cuda.cu:117: CUDA error
+/workspace/isometron/llama-b13041/libggml-base.so.1(+0x16d0b)[0x7b5762a23d0b]
+/workspace/isometron/llama-b13041/libggml-base.so.1(+0x1718c)[0x7b5762a2418c]
+/workspace/isometron/llama-b13041/libggml-base.so.1(ggml_abort+0x15b)[0x7b5762a2436b]
+/workspace/isometron/llama-b13041/libggml-cuda.so(_Z15ggml_cuda_errorPKcS0_S0_iS0_+0xb7)[0x7b5753f19ff7]
+/workspace/isometron/llama-b13041/libggml-cuda.so(+0x31eeac)[0x7b5753f1eeac]
+/workspace/isometron/llama-b13041/libllama.so.1(_ZN17llama_memory_bufs7emplaceESt10unique_ptrI12ggml_context20ggml_context_deleterEP24ggml_backend_buffer_typePKc+0x42)[0x7b576215c272]
+/workspace/isometron/llama-b13041/libllama.so.1(_ZN14llama_kv_cacheC1ERK11llama_modelbRK13llama_hparams9ggml_typeS6_bbbjjj14llama_swa_typeP14llama_memory_iRKSt8functionIFbiEERKSA_IFiiEESI_PKcb+0x1247)[0x7b5762115307]
+/workspace/isometron/llama-b13041/libllama.so.1(_ZNK11llama_model13create_memoryERK19llama_memory_paramsRK13llama_cparams+0x1654)[0x7b57621b2384]
+/workspace/isometron/llama-b13041/libllama.so.1(_ZN13llama_contextC1ERK11llama_model20llama_context_params+0x1a7f)[0x7b57620b3d5f]
+/workspace/isometron/llama-b13041/libllama.so.1(llama_init_from_model+0x420)[0x7b57620b4a80]
+/workspace/isometron/llama-b13041/libllama-bench-impl.so(_Z11llama_benchiPPc+0x7ac)[0x7b5762fef1ac]
+/lib/x86_64-linux-gnu/libc.so.6(+0x2a1ca)[0x7b5762b231ca]
+/lib/x86_64-linux-gnu/libc.so.6(__libc_start_main+0x8b)[0x7b5762b2328b]
+/workspace/isometron/llama-b13041/llama-bench(+0x12a5)[0x605ba72452a5]

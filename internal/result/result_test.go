@@ -1,0 +1,228 @@
+package result
+
+import (
+	"encoding/json"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/isometron/cli/internal/bench"
+	"github.com/isometron/cli/internal/hw"
+	"github.com/isometron/cli/internal/spec"
+)
+
+var (
+	m4 = hw.Machine{OSFamily: "darwin", OS: "macOS", OSVersion: "26.6.2", CPU: "Apple M4", AppleChip: "Apple M4", RAMBytes: 17179869184}
+	pi = hw.Machine{OSFamily: "linux", OS: "Debian GNU/Linux", OSVersion: "12", Kernel: "6.6.51+rpt-rpi-2712", CPU: "Raspberry Pi 5 Model B Rev 1.0", Board: "Raspberry Pi 5 Model B Rev 1.0", RAMBytes: 8589934592}
+
+	build   = bench.Build{Version: "1.1.1-dev", Number: 13041, Commit: "56354d960"}
+	measure = time.Date(2026, 12, 6, 20, 1, 2, 0, time.UTC)
+)
+
+func metric(samples ...float64) *bench.Metric {
+	return &bench.Metric{MedianTPS: bench.Median(samples), StddevTPS: bench.SampleStddev(samples), SamplesTPS: samples}
+}
+
+func okDepth(depth int, tg *bench.Metric) bench.DepthResult {
+	return bench.DepthResult{Depth: depth, Status: "ok", PP: metric(300, 301, 302, 303, 304), TG: tg}
+}
+
+func metalObserved() *bench.Observed {
+	return &bench.Observed{Backend: "Metal", LayersOffloaded: 37, LayersTotal: 37, FlashAttention: true, TypeK: "f16", TypeV: "f16", Batch: 2048, UBatch: 512, Threads: 4, SplitMode: "layer"}
+}
+
+func qwen4b(t *testing.T) spec.Model {
+	t.Helper()
+	m, ok := spec.ByID("qwen3-4b")
+	if !ok {
+		t.Fatal("qwen3-4b missing from spec")
+	}
+	return m
+}
+
+func TestCPUFallbackFlag(t *testing.T) {
+	stable := []bench.DepthResult{okDepth(0, metric(36, 36, 36, 36, 36))}
+	cpuBackend := metalObserved()
+	cpuBackend.Backend = "CPU"
+	partial := metalObserved()
+	partial.LayersOffloaded = 20
+
+	tests := []struct {
+		name    string
+		machine hw.Machine
+		obs     *bench.Observed
+		want    bool
+	}{
+		{"metal, all layers", m4, metalObserved(), false},
+		{"apple chip but CPU backend", m4, cpuBackend, true},
+		{"apple chip, partial offload", m4, partial, true},
+		{"nvidia GPU but CPU backend", hw.Machine{GPUs: []hw.GPU{{Name: "NVIDIA GeForce RTX 4090", MemoryBytes: 25757220864}}}, cpuBackend, true},
+		{"no GPU, CPU backend (Pi)", pi, &bench.Observed{Backend: "CPU", LayersTotal: 37}, false},
+		{"nothing ran", m4, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			flags, _ := Checks(tt.machine, tt.obs, stable)
+			if got := len(flags) == 1 && flags[0] == "cpu_fallback"; got != tt.want {
+				t.Errorf("flags = %v, want cpu_fallback: %v", flags, tt.want)
+			}
+		})
+	}
+}
+
+func TestUnstableWarning(t *testing.T) {
+	_, warnings := Checks(m4, metalObserved(), []bench.DepthResult{okDepth(0, metric(10, 10, 10, 10, 13))})
+	if len(warnings) != 1 || warnings[0] != "unstable" {
+		t.Errorf("warnings = %v, want [unstable]", warnings)
+	}
+	_, warnings = Checks(m4, metalObserved(), []bench.DepthResult{
+		okDepth(0, metric(10, 10.1, 9.9, 10, 10)),
+		{Depth: 8192, Status: "did_not_fit", Reason: "out of memory"},
+	})
+	if len(warnings) != 0 {
+		t.Errorf("warnings = %v, want none", warnings)
+	}
+}
+
+func TestScrubHomeInRawLog(t *testing.T) {
+	if got := Scrub("/Users/dylan/x.gguf failed", "/Users/dylan"); got != "~/x.gguf failed" {
+		t.Errorf("Scrub = %q", got)
+	}
+	if got := Scrub("/Users/dylan/x.gguf", "/Users/dylan/"); got != "~/x.gguf" {
+		t.Errorf("Scrub with trailing slash = %q", got)
+	}
+	for _, home := range []string{"", "/"} {
+		if got := Scrub("/a/b", home); got != "/a/b" {
+			t.Errorf("Scrub(home=%q) = %q, want unchanged", home, got)
+		}
+	}
+
+	home := "/Users/dylan"
+	results := []bench.DepthResult{
+		okDepth(0, metric(36, 36, 36, 36, 36)),
+		{Depth: 8192, Status: "error", Reason: "failed to load " + home + "/models/x.gguf"},
+	}
+	model := qwen4b(t)
+	model.GGUF.File = home + "/models/" + model.GGUF.File
+	r := New(m4, model, build, metalObserved(), results, "=== llama-bench -m "+home+"/x.gguf\nerror at "+home+"/y", home, measure)
+	b, _ := json.Marshal(r)
+	if strings.Contains(string(b), home) {
+		t.Errorf("result still contains the home directory:\n%s", b)
+	}
+	if !strings.Contains(r.RawLog, "-m ~/x.gguf") || !strings.Contains(r.Results[1].Reason, "~/models/x.gguf") || !strings.HasPrefix(r.Model.File, "~/") {
+		t.Errorf("home not replaced with ~: raw_log=%q reason=%q file=%q", r.RawLog, r.Results[1].Reason, r.Model.File)
+	}
+}
+
+func TestNoHostnameOrUser(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	raw := "=== llama-bench -m " + filepath.Join(home, "models", "x.gguf") + "\nload_tensors: offloaded 37/37 layers to GPU\n"
+	r := New(m4, qwen4b(t), build, metalObserved(), []bench.DepthResult{okDepth(0, metric(36, 36, 36, 36, 36))}, raw, home, measure)
+	b, _ := json.Marshal(r)
+
+	var identifying []string
+	if h, err := os.Hostname(); err == nil {
+		identifying = append(identifying, h)
+	}
+	if u, err := user.Current(); err == nil {
+		identifying = append(identifying, u.Username)
+	}
+	for _, s := range identifying {
+		if len(s) < 3 {
+			continue // too short to search for without false matches
+		}
+		if strings.Contains(string(b), s) {
+			t.Errorf("result contains %q", s)
+		}
+	}
+}
+
+func TestWriteFileName(t *testing.T) {
+	r := New(m4, qwen4b(t), build, metalObserved(), []bench.DepthResult{okDepth(0, metric(36, 36, 36, 36, 36))}, "", "/Users/dylan", measure)
+	dir := filepath.Join(t.TempDir(), "isometron-results")
+	path, err := Write(r, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "20261206-200102_qwen3-4b.json"); path != want {
+		t.Errorf("path = %q, want %q", path, want)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Result
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatalf("written file is not valid JSON: %v", err)
+	}
+	if back.MeasuredAt != "2026-12-06T20:01:02Z" {
+		t.Errorf("measured_at = %q", back.MeasuredAt)
+	}
+}
+
+// TestGoldenResult writes result files that CI validates against the
+// methodology repo's result.schema.json.
+func TestGoldenResult(t *testing.T) {
+	okJSON, err := os.ReadFile("../bench/testdata/ok.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	okLog, err := os.ReadFile("../bench/testdata/ok.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pp, tg, obs, err := bench.ParseBenchJSON(okJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromLog := bench.ParseLog(string(okLog))
+	obs.LayersOffloaded, obs.LayersTotal, obs.FlashAttention = fromLog.LayersOffloaded, fromLog.LayersTotal, fromLog.FlashAttention
+
+	out := filepath.Join("testdata", "out")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string][]bench.DepthResult{
+		"result-ok.json": {
+			{Depth: 0, Status: "ok", PP: &pp, TG: &tg},
+			{Depth: 8192, Status: "ok", PP: &pp, TG: &tg},
+			{Depth: 32768, Status: "ok", PP: &pp, TG: &tg},
+		},
+		"result-mixed.json": {
+			{Depth: 0, Status: "ok", PP: &pp, TG: &tg},
+			{Depth: 8192, Status: "did_not_fit", Reason: "out of memory"},
+			{Depth: 32768, Status: "error", Reason: "llama-bench exited with status 3"},
+		},
+	}
+	for name, results := range cases {
+		r := New(m4, qwen4b(t), build, &obs, results, string(okLog), "/Users/tester", measure)
+		b, err := Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if r.Settings == nil || r.Software.Runtime.Backend != "Metal" || len(r.Flags) != 0 {
+			t.Errorf("%s: settings=%v backend=%q flags=%v", name, r.Settings, r.Software.Runtime.Backend, r.Flags)
+		}
+	}
+
+	// Nothing ran: settings must be null, flags and warnings empty arrays (not null).
+	r := New(pi, qwen4b(t), build, nil, []bench.DepthResult{{Depth: 0, Status: "error", Reason: "llama-bench exited with status 1"}}, "", "/home/pi", measure)
+	b, _ := Marshal(r)
+	for _, want := range []string{`"settings": null`, `"flags": []`, `"warnings": []`, `"apple_chip": null`, `"gpu_driver": null`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("nothing-ran result lacks %s:\n%s", want, b)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(out, "result-nothing-ran.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

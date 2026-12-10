@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - uses: astral-sh/setup-uv@v10.4.1
+      - name: Result files match the methodology repo's schema
+        run: |
+          uvx check-jsonschema \
+            --schemafile https://raw.githubusercontent.com/isometron/methodology/main/spec/v0.1/result.schema.json \
+            internal/result/testdata/out/*.json
+
+  models-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Embedded models.json matches the methodology repo
+        run: |
+          curl -sfL https://raw.githubusercontent.com/isometron/methodology/main/spec/v0.1/models.json \
+            | diff - internal/spec/models.json
+
+  cross-build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [darwin/arm64, linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build ${{ matrix.target }}
+        run: |
+          export GOOS="${TARGET%/*}" GOARCH="${TARGET#*/}"
+          CGO_ENABLED=0 go build -o /dev/null .
+        env:
+          TARGET: ${{ matrix.target }}

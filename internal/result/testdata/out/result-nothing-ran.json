@@ -1,0 +1,48 @@
+{
+  "schema_version": "0.1",
+  "spec_version": "0.1",
+  "cli_version": "dev",
+  "measured_at": "2026-12-06T20:01:02Z",
+  "hardware": {
+    "os_family": "linux",
+    "cpu": "Raspberry Pi 5 Model B Rev 1.0",
+    "ram_bytes": 8589934592,
+    "apple_chip": null,
+    "board": "Raspberry Pi 5 Model B Rev 1.0",
+    "gpus": []
+  },
+  "software": {
+    "os": "Debian GNU/Linux",
+    "os_version": "12",
+    "kernel": "6.6.51+rpt-rpi-2712",
+    "gpu_driver": null,
+    "cuda_version": null,
+    "runtime": {
+      "name": "llama.cpp",
+      "version": "1.1.1-dev",
+      "build_number": 13041,
+      "build_commit": "56354d960",
+      "backend": "unknown"
+    }
+  },
+  "model": {
+    "id": "qwen3-4b",
+    "repository": "bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF",
+    "revision": "ae44f08e1392f39c0e474af10c3ff8355c8b6688",
+    "file": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+    "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e",
+    "format": "gguf",
+    "quantization": "Q4_K_M"
+  },
+  "settings": null,
+  "results": [
+    {
+      "depth": 0,
+      "status": "error",
+      "reason": "llama-bench exited with status 1"
+    }
+  ],
+  "flags": [],
+  "warnings": [],
+  "raw_log": ""
+}

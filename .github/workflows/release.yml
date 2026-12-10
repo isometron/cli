@@ -1,42 +1,36 @@
 name: Release
 
-# Publishes to PyPI when a GitHub release is published.
-# Uses PyPI trusted publishing: no API token is stored anywhere.
-
+# Pushing a v* tag builds the binaries and creates a DRAFT GitHub release.
+# A maintainer reviews the release page and clicks Publish.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.1
-      - name: Check tag matches package version
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - name: Write metadata.json (read by the CLI's update check)
         run: |
-          version=$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match pyproject version $version"
-            exit 1
-          fi
-      - run: uv build
-      - name: Smoke test the wheel
-        run: uv run --isolated --no-project --with dist/*.whl isometron --version
-      - uses: actions/upload-artifact@v7
+          cli_version="${GITHUB_REF_NAME#v}"
+          spec_version="$(go run . version | sed -n 's/.*(spec v\(.*\))$/\1/p')"
+          test -n "$spec_version"
+          printf '{"cli_version":"%s","spec_version":"%s"}\n' "$cli_version" "$spec_version" > metadata.json
+          cat metadata.json
+      - uses: goreleaser/goreleaser-action@v7.3.0
         with:
-          name: dist
-          path: dist/
-
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: dist
-          path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+          distribution: goreleaser
+          version: v2.20.5
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
