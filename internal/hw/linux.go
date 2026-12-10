@@ -31,6 +31,10 @@ func Detect() (Machine, error) {
 	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
 		m.CPU = ParseCPUInfo(string(b))
 	}
+	// Single-board computers (Raspberry Pi) name the board in the device tree.
+	if b, err := os.ReadFile("/proc/device-tree/model"); err == nil {
+		m.Board = ParseDeviceTreeModel(b)
+	}
 	if b, err := os.ReadFile("/etc/os-release"); err == nil {
 		m.OS, m.OSVersion = ParseOSRelease(string(b))
 	}

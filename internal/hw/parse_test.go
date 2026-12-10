@@ -78,7 +78,7 @@ func TestParseCPUInfoX86(t *testing.T) {
 
 func TestParseCPUInfoARMNeverReturnsSerial(t *testing.T) {
 	got := ParseCPUInfo(fixture(t, "cpuinfo-arm.txt"))
-	if got != "Raspberry Pi 5 Model B Rev 1.0" {
+	if got != "Raspberry Pi 5 Model B Rev 1.1" {
 		t.Errorf("CPU = %q, want the Model line", got)
 	}
 	if strings.Contains(got, "0000000000000000") {
@@ -159,5 +159,47 @@ func TestEffectiveRAMUsesSmallerContainerLimit(t *testing.T) {
 	}
 	if got := EffectiveRAM(host, 2*host, true); got != host {
 		t.Errorf("limit above host RAM: got %d, want host RAM", got)
+	}
+}
+
+func TestParseDeviceTreeModel(t *testing.T) {
+	real, err := os.ReadFile("testdata/devicetree-model-pi5.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		in   []byte
+		want string
+	}{
+		{"real Pi 5 (NUL-terminated)", real, "Raspberry Pi 5 Model B Rev 1.1"},
+		{"trailing whitespace", []byte("Raspberry Pi 4 Model B Rev 1.5\n"), "Raspberry Pi 4 Model B Rev 1.5"},
+		{"empty", nil, ""},
+	}
+	for _, c := range cases {
+		if got := ParseDeviceTreeModel(c.in); got != c.want {
+			t.Errorf("%s: ParseDeviceTreeModel = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A real Raspberry Pi 5 (8 GB, Raspberry Pi OS on Debian 13) from its own files.
+func TestRaspberryPi5FromRealFiles(t *testing.T) {
+	model, err := os.ReadFile("testdata/devicetree-model-pi5.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Machine{
+		OSFamily: "linux",
+		RAMBytes: ParseMeminfo(fixture(t, "meminfo-pi5.txt")),
+		CPU:      ParseCPUInfo(fixture(t, "cpuinfo-arm.txt")),
+		Board:    ParseDeviceTreeModel(model),
+	}
+	m.OS, m.OSVersion = ParseOSRelease(fixture(t, "os-release-pi5.txt"))
+	if m.OS != "Debian GNU/Linux" || m.OSVersion != "13" {
+		t.Errorf("os-release = %q %q, want Debian GNU/Linux 13", m.OS, m.OSVersion)
+	}
+	if got, want := m.Summary(), "Raspberry Pi 5 Model B Rev 1.1 (8 GB, CPU)"; got != want {
+		t.Errorf("Summary() = %q, want %q", got, want)
 	}
 }

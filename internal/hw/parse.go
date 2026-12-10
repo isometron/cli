@@ -144,3 +144,9 @@ func EffectiveRAM(host, limit int64, limited bool) int64 {
 	}
 	return host
 }
+
+// ParseDeviceTreeModel returns the board name from /proc/device-tree/model
+// (e.g. "Raspberry Pi 5 Model B Rev 1.1"), dropping the trailing NUL.
+func ParseDeviceTreeModel(b []byte) string {
+	return strings.TrimSpace(strings.TrimRight(string(b), "\x00"))
+}
