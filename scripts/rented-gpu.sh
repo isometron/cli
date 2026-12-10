@@ -11,7 +11,7 @@
 # doesn't stop the benchmark.
 set -euo pipefail
 
-ISOMETRON_VERSION="v0.1.0-rc.3"
+ISOMETRON_VERSION="v0.1.0"
 MODELS=""
 
 usage() {
