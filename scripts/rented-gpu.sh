@@ -93,7 +93,10 @@ build_llama_from_source() {
 	command -v cmake >/dev/null || die "the download failed and cmake isn't installed, so llama.cpp can't be built here"
 	rm -rf "$WORK/llama.cpp-src"
 	git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp "$WORK/llama.cpp-src"
-	cmake -S "$WORK/llama.cpp-src" -B "$WORK/llama.cpp-src/build" -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release
+	# A shallow clone has one commit, so llama.cpp would call itself build 1;
+	# give it the real build number from the tag.
+	cmake -S "$WORK/llama.cpp-src" -B "$WORK/llama.cpp-src/build" -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release \
+		-DLLAMA_BUILD_NUMBER="${LLAMA_TAG#b}"
 	cmake --build "$WORK/llama.cpp-src/build" --target llama-bench -j "$(nproc)"
 	mkdir -p "$LLAMA_DIR"
 	cp -a "$WORK/llama.cpp-src/build/bin/." "$LLAMA_DIR/"
