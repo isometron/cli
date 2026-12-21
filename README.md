@@ -46,6 +46,19 @@ You need llama.cpp's `llama-bench`, build b13041 ([releases](https://github.com/
 
 It picks the standard models that fit your machine, downloads them (checked by SHA-256), runs each at depths 0, 8K and 32K, and writes one JSON result file per model to `isometron-results/`. `./isometron run -h` lists the options.
 
+## Submit results
+
+`isometron submit` sends result files to the Isometron platform. Until contributor accounts exist, only the platform's maintainer can submit: it needs the platform's admin key.
+
+```sh
+export ISOMETRON_ADMIN_KEY=…                  # the platform's admin key
+export ISOMETRON_API_URL=https://…            # the platform's address (default http://127.0.0.1:8000)
+./isometron submit isometron-results          # every .json file in the folder
+./isometron submit isometron-results/20261218-231048_qwen3-4b.json
+```
+
+Each file is published at once, waits for the maintainer's review (for example, new hardware), is reported as already on the platform, or is rejected with the reasons. Files are checked before sending (at most 5 MB, valid JSON), and sending a file twice is safe. The key is only sent over `https://`, or over `http://` to this machine itself. `--url` overrides `ISOMETRON_API_URL` for one command.
+
 ## Run on a rented NVIDIA GPU
 
 `scripts/rented-gpu.sh` sets up and runs everything on a rented Linux x86-64 GPU machine (RunPod, Vast.ai, or similar) whose NVIDIA driver supports CUDA 12.8 or newer. On the machine:
