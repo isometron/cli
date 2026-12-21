@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -88,5 +89,28 @@ func TestRunChecksLlamaBenchBeforeDownloading(t *testing.T) {
 	}
 	if all := strings.ToLower(out.String() + errb.String()); strings.Contains(all, "downloading") {
 		t.Errorf("nothing should be downloaded without llama-bench:\n%s", all)
+	}
+}
+
+// A mistyped --models-dir used to be ignored silently, so every model was
+// downloaded again. It now stops the run before anything else happens.
+func TestRunRefusesMissingModelsDir(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	missing := filepath.Join(t.TempDir(), "modles")
+	for _, args := range [][]string{
+		{"run", "--models", "qwen3-4b", "--no-update-check", "--models-dir", missing},
+		{"models", "--models-dir", missing},
+	} {
+		var out, errb bytes.Buffer
+		if code := Main(args, &out, &errb); code != 2 {
+			t.Errorf("%v: exit code = %d, want 2", args, code)
+		}
+		if !strings.Contains(errb.String(), "--models-dir "+missing+" is not a folder") {
+			t.Errorf("%v: stderr = %q", args, errb.String())
+		}
+		if strings.Contains(strings.ToLower(out.String()), "downloading") {
+			t.Errorf("%v: started downloading:\n%s", args, out.String())
+		}
 	}
 }

@@ -130,7 +130,7 @@ func TestModelsDirHashMismatchIsRefused(t *testing.T) {
 	if err := os.WriteFile(userFile, []byte("not the right model"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, ok, err := Locate(testModel(), dir)
+	_, ok, err := Locate(testModel(), dir, io.Discard)
 	var hm *HashMismatchError
 	if ok || !errors.As(err, &hm) {
 		t.Fatalf("Locate = ok %v, err %v; want *HashMismatchError", ok, err)
@@ -149,7 +149,7 @@ func TestLocateFindsVerifiedFileInModelsDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "test.gguf"), testFile, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path, ok, err := Locate(testModel(), dir)
+	path, ok, err := Locate(testModel(), dir, io.Discard)
 	if err != nil || !ok || path != filepath.Join(dir, "test.gguf") {
 		t.Errorf("Locate = %q %v %v", path, ok, err)
 	}
@@ -157,7 +157,7 @@ func TestLocateFindsVerifiedFileInModelsDir(t *testing.T) {
 
 func TestLocateMissingIsNotAnError(t *testing.T) {
 	useTempCache(t)
-	if _, ok, err := Locate(testModel(), t.TempDir()); ok || err != nil {
+	if _, ok, err := Locate(testModel(), t.TempDir(), io.Discard); ok || err != nil {
 		t.Errorf("Locate = ok %v, err %v; want false, nil", ok, err)
 	}
 }
@@ -171,7 +171,7 @@ func TestCorruptCachedFileIsReplaced(t *testing.T) {
 	if err := os.WriteFile(cached, []byte("corrupted"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := Locate(testModel(), ""); ok || err != nil {
+	if _, ok, err := Locate(testModel(), "", io.Discard); ok || err != nil {
 		t.Fatalf("Locate = ok %v, err %v; want false, nil (re-download)", ok, err)
 	}
 	if _, err := os.Stat(cached); !os.IsNotExist(err) {
@@ -191,7 +191,7 @@ func TestVerifiedCacheSkipsRehash(t *testing.T) {
 	t.Cleanup(func() { hashFile = old })
 
 	for i := 0; i < 3; i++ {
-		if _, ok, err := Locate(testModel(), dir); !ok || err != nil {
+		if _, ok, err := Locate(testModel(), dir, io.Discard); !ok || err != nil {
 			t.Fatalf("Locate #%d = %v %v", i, ok, err)
 		}
 	}
@@ -253,5 +253,68 @@ func TestProgressLineClearsRestOfLine(t *testing.T) {
 	(&progressWriter{out: &buf, name: "m", done: 1e9, total: 2e9}).print()
 	if !strings.HasPrefix(buf.String(), "\r\x1b[K") {
 		t.Errorf("progress line %q should start with \\r\\x1b[K", buf.String())
+	}
+}
+
+func TestCheckModelsDir(t *testing.T) {
+	if err := CheckModelsDir(""); err != nil {
+		t.Errorf("empty: %v", err)
+	}
+	if err := CheckModelsDir(t.TempDir()); err != nil {
+		t.Errorf("folder: %v", err)
+	}
+	missing := filepath.Join(t.TempDir(), "nope")
+	if err := CheckModelsDir(missing); err == nil || err.Error() != "--models-dir "+missing+" is not a folder" {
+		t.Errorf("missing: %v", err)
+	}
+	file := filepath.Join(t.TempDir(), "a-file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckModelsDir(file); err == nil {
+		t.Error("a file was accepted as --models-dir")
+	}
+}
+
+// Hashing a big file takes a while, so say so; a remembered file is silent.
+func TestLocateSaysWhenItHashes(t *testing.T) {
+	useTempCache(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "test.gguf"), testFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if _, ok, err := Locate(testModel(), dir, &out); !ok || err != nil {
+		t.Fatalf("Locate = %v %v", ok, err)
+	}
+	if got, want := out.String(), "Verifying test.gguf (SHA-256)...\n"; got != want {
+		t.Errorf("first Locate printed %q, want %q", got, want)
+	}
+	out.Reset()
+	if _, ok, err := Locate(testModel(), dir, &out); !ok || err != nil {
+		t.Fatalf("second Locate = %v %v", ok, err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("a remembered file printed %q", out.String())
+	}
+}
+
+// A full-size file in --models-dir that hasn't been hashed yet is never
+// downloaded (a mismatch is refused, not replaced), so it needs no disk space.
+func TestDownloadSizeTrustsFullSizeModelsDirFile(t *testing.T) {
+	useTempCache(t)
+	m := testModel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "test.gguf"), testFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := DownloadSize([]spec.Model{m}, dir); got != 0 {
+		t.Errorf("full-size models-dir file: DownloadSize = %d, want 0", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "test.gguf"), testFile[:100], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := DownloadSize([]spec.Model{m}, dir); got != m.GGUF.SizeBytes {
+		t.Errorf("short models-dir file: DownloadSize = %d, want %d", got, m.GGUF.SizeBytes)
 	}
 }

@@ -55,6 +55,10 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if err := modelfiles.CheckModelsDir(o.modelsDir); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 
 	if !o.noUpdateCheck && !checkForUpdate(o, stdout) {
 		return 1
@@ -349,7 +353,7 @@ func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Mo
 
 // prepare finds a verified copy of the model's file or downloads it.
 func prepare(ctx context.Context, m spec.Model, modelsDir string, stdout io.Writer) (string, error) {
-	path, ok, err := modelfiles.Locate(m, modelsDir)
+	path, ok, err := modelfiles.Locate(m, modelsDir, stdout)
 	var hm *modelfiles.HashMismatchError
 	if errors.As(err, &hm) {
 		return "", fmt.Errorf("%v\nThis file won't be used. Remove or replace it, or run without --models-dir to download the pinned file", err)

@@ -63,6 +63,10 @@ func runModels(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if err := modelfiles.CheckModelsDir(*modelsDir); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	m, err := hw.Detect()
 	if err != nil {
 		fmt.Fprintf(stdout, "Machine: unknown (%v)\n\n", err)
