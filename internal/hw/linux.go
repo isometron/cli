@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 )
 
@@ -28,9 +29,12 @@ func Detect() (Machine, error) {
 			break
 		}
 	}
-	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
-		m.CPU = ParseCPUInfo(string(b))
+	cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
+	var lscpu []byte
+	if ParseCPUInfo(string(cpuinfo)) == "" {
+		lscpu, _ = exec.Command("lscpu").Output() // only when cpuinfo names no CPU
 	}
+	m.CPU = CPUName(string(cpuinfo), string(lscpu), runtime.GOARCH)
 	// Single-board computers (Raspberry Pi) name the board in the device tree.
 	if b, err := os.ReadFile("/proc/device-tree/model"); err == nil {
 		m.Board = ParseDeviceTreeModel(b)

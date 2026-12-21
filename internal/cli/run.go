@@ -116,7 +116,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: interrupted; no result file written\n", id)
 		return true
 	}
-	home, _ := os.UserHomeDir()
+	scrubber := result.CurrentScrubber()
 
 	var rows []summary.Row
 	var notes []string
@@ -154,7 +154,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 
-		r := result.New(machine, m, build, observed, results, rawLog, home, started)
+		r := result.New(machine, m, build, observed, results, rawLog, scrubber, started)
 		file, err := result.Write(r, o.out)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: writing result: %v\n", m.ID, err)
