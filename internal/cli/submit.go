@@ -141,6 +141,9 @@ func sendError(err error, base string) (msg string, stop bool) {
 		case http.StatusNotFound:
 			return fmt.Sprintf("Submissions are switched off on %s, or it isn't the Isometron API.", base), true
 		}
+		if he.Code >= 300 && he.Code < 400 { // every file would be redirected too
+			return he.Error(), true
+		}
 		return he.Error(), false
 	}
 	var ue interface{ Timeout() bool }

@@ -46,12 +46,18 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("%s (HTTP %d)", e.Detail, e.Code)
 }
 
-// Client posts result files. HTTP defaults to a client with a 60 s timeout.
+// Client posts result files. HTTP defaults to a client with a 60 s timeout
+// that never follows redirects.
 type Client struct {
 	BaseURL string
 	Key     string
 	HTTP    *http.Client
 }
+
+// noRedirects stops the client at a redirect. Go forwards custom headers such
+// as X-Admin-Key when it follows one, which could send the key to another
+// host or over plain http://.
+func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // Send posts one file's bytes unchanged, named name.
 func (c Client) Send(ctx context.Context, name string, body []byte) (Outcome, error) {
@@ -64,7 +70,7 @@ func (c Client) Send(ctx context.Context, name string, body []byte) (Outcome, er
 	req.Header.Set("X-Admin-Key", c.Key)
 	hc := c.HTTP
 	if hc == nil {
-		hc = &http.Client{Timeout: 60 * time.Second}
+		hc = &http.Client{Timeout: 60 * time.Second, CheckRedirect: noRedirects}
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -74,6 +80,10 @@ func (c Client) Send(ctx context.Context, name string, body []byte) (Outcome, er
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return Outcome{}, err
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return Outcome{}, &HTTPError{Code: resp.StatusCode, Detail: fmt.Sprintf(
+			"the platform redirected to %s; use that address with --url or ISOMETRON_API_URL", resp.Header.Get("Location"))}
 	}
 	if resp.StatusCode != http.StatusCreated {
 		return Outcome{}, &HTTPError{Code: resp.StatusCode, Detail: detail(b)}

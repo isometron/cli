@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -123,5 +124,32 @@ func TestExpandPaths(t *testing.T) {
 	empty := t.TempDir()
 	if _, err := ExpandPaths([]string{empty}); err == nil || err.Error() != "no .json files in "+empty {
 		t.Errorf("empty folder: %v", err)
+	}
+}
+
+// A redirect must not carry the key anywhere, not even to the same platform:
+// Go forwards custom headers such as X-Admin-Key when it follows one.
+func TestSendDoesNotFollowRedirects(t *testing.T) {
+	var leaked atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Admin-Key") != "" {
+			leaked.Add(1)
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer other.Close()
+	for _, code := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, other.URL+"/submissions", code)
+		}))
+		_, err := Client{BaseURL: srv.URL, Key: "SECRET"}.Send(context.Background(), "a.json", []byte("{}"))
+		srv.Close()
+		var he *HTTPError
+		if !errors.As(err, &he) || he.Code != code || !strings.Contains(he.Detail, "redirected to "+other.URL+"/submissions") {
+			t.Errorf("%d: err = %v, want an HTTPError naming the redirect", code, err)
+		}
+	}
+	if n := leaked.Load(); n != 0 {
+		t.Errorf("the key reached the redirect target %d times", n)
 	}
 }

@@ -22,8 +22,14 @@ func TestOtherServers(t *testing.T) {
 	if got := OtherServers(ps); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	if got := OtherServers("/usr/bin/python3.12 -m vllm serve x"); !slices.Equal(got, []string{"vLLM"}) {
-		t.Errorf("python -m vllm: %q", got)
+	for _, line := range []string{
+		"/usr/bin/python3.12 -m vllm serve x",
+		"/usr/bin/python3 /usr/local/bin/vllm serve Qwen/Qwen3-4B",       // vllm's console script, as ps shows it
+		"/opt/venv/bin/python -u /opt/venv/bin/vllm serve x --port 8000", // with an interpreter flag
+	} {
+		if got := OtherServers(line); !slices.Equal(got, []string{"vLLM"}) {
+			t.Errorf("%q: got %q, want vLLM", line, got)
+		}
 	}
 }
 
@@ -37,6 +43,8 @@ func TestOtherServersIgnoresMentionsInArguments(t *testing.T) {
 		"open /Applications/Ollama.app/Contents/MacOS/Ollama",
 		"/usr/bin/less /Applications/LM Studio.app/README",
 		"python3 -m pip install vllm",
+		"python3 train.py -m vllm",
+		"/usr/bin/python3 /usr/local/bin/vllm --version",
 		"vllm --help",
 		"",
 	}, "\n")

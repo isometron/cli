@@ -56,12 +56,22 @@ func server(line string) string {
 			return "vLLM"
 		}
 	case strings.HasPrefix(prog, "python"):
-		for i := 1; i+1 < len(f); i++ {
-			if f[i] == "-m" {
-				if mod := f[i+1]; mod == "vllm" || strings.HasPrefix(mod, "vllm.") {
+		// python [flags] -m vllm…   or   python [flags] /path/to/vllm serve …
+		// (vllm's console script). Stop at the first argument that isn't an
+		// interpreter flag: what follows belongs to the script.
+		for i := 1; i < len(f); i++ {
+			switch {
+			case f[i] == "-m":
+				if i+1 < len(f) && (f[i+1] == "vllm" || strings.HasPrefix(f[i+1], "vllm.")) {
 					return "vLLM"
 				}
-				break
+				return ""
+			case strings.HasPrefix(f[i], "-"):
+				continue
+			case filepath.Base(f[i]) == "vllm" && i+1 < len(f) && f[i+1] == "serve":
+				return "vLLM"
+			default:
+				return ""
 			}
 		}
 	}

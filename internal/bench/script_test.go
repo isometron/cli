@@ -31,6 +31,9 @@ func TestHostRecordHasNoSerials(t *testing.T) {
 			t.Errorf("host record still contains %q", secret)
 		}
 	}
+	if !strings.Contains(out, "|   0  NVIDIA GeForce RTX 4090        On  |") {
+		t.Errorf("the nvidia-smi table row was dropped instead of cleaned:\n%s", out)
+	}
 	for _, keep := range []string{"Product Name                          : NVIDIA GeForce RTX 4090", "Serial Number                         : (removed)", "Driver Version                            : 570.86.15", "Max                       : 16x", "Current Power Limit               : 450.00 W", "Device Id                         : 0x268410DE", "runpod_gpu_count: 1"} {
 		if !strings.Contains(out, keep) {
 			t.Errorf("host record lost %q:\n%s", keep, out)

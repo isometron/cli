@@ -20,15 +20,17 @@ redact_host_record() {
 	BEGIN {
 		n = split("serial number|gpu uuid|gpu pdi|board id|gpu part number|module id|bus id|bus|device|domain|minor number|image version", keys, "|")
 		for (i = 1; i <= n; i++) drop[keys[i]] = 1
+		h = "[0-9A-Fa-f]"
+		busid = h h h h h h h h ":" h h ":" h h "\\." h # 00000000:C1:00.0, also in the nvidia-smi table
 	}
 	/^(runpod_pod_id|vast_container_label):/ { next }
-	/^GPU [0-9A-Fa-f]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+\.[0-9A-Fa-f]+[[:space:]]*$/ { print "GPU (bus id removed)"; next }
 	{
 		line = $0
+		gsub(busid, "(bus id removed)", line)
 		if (index(line, " : ") > 0) {
 			key = line
-			sub(/[[:space:]]*:.*/, "", key)
-			sub(/^[[:space:]]+/, "", key)
+			sub(/[ \t]*:.*/, "", key)
+			sub(/^[ \t]+/, "", key)
 			key = tolower(key)
 			if ((key in drop) || key ~ /serial|uuid/) {
 				sub(/ : .*/, " : (removed)", line)
