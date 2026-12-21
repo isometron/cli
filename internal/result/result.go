@@ -107,10 +107,11 @@ type Metric struct {
 // unknownBackend is recorded when no depth ran, so the backend was never observed.
 const unknownBackend = "unknown"
 
-// New assembles a result, applies the spec's checks, and replaces home with
-// "~" in every free-text string. observed is nil when no depth ran.
-func New(machine hw.Machine, model spec.Model, build bench.Build, observed *bench.Observed, results []bench.DepthResult, rawLog string, home string, now time.Time) Result {
-	s := func(v string) string { return Scrub(v, home) }
+// New assembles a result, applies the spec's checks, and scrubs personal
+// details (see Scrubber) from every free-text string. observed is nil when no
+// depth ran.
+func New(machine hw.Machine, model spec.Model, build bench.Build, observed *bench.Observed, results []bench.DepthResult, rawLog string, sc Scrubber, now time.Time) Result {
+	s := sc.Scrub
 	nullable := func(v string) *string {
 		if v == "" {
 			return nil

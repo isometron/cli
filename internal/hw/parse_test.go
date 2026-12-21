@@ -203,3 +203,21 @@ func TestRaspberryPi5FromRealFiles(t *testing.T) {
 		t.Errorf("Summary() = %q, want %q", got, want)
 	}
 }
+
+// Some ARM VMs list no CPU name in /proc/cpuinfo; the result schema needs one.
+func TestCPUNameFallbacks(t *testing.T) {
+	vm := fixture(t, "cpuinfo-vm-arm.txt")
+	if got := CPUName(fixture(t, "cpuinfo-x86.txt"), "", "amd64"); got == "" || strings.HasPrefix(got, "unknown") {
+		t.Errorf("cpuinfo name not used: %q", got)
+	}
+	lscpu := "Architecture:          aarch64\nVendor ID:             ARM\nModel name:            Neoverse-N1\n"
+	if got := CPUName(vm, lscpu, "arm64"); got != "Neoverse-N1" {
+		t.Errorf("lscpu: %q", got)
+	}
+	if got := CPUName(vm, "Model name:            -\n", "arm64"); got != "unknown arm64 CPU" {
+		t.Errorf("lscpu placeholder: %q", got)
+	}
+	if got := CPUName(vm, "", "arm64"); got != "unknown arm64 CPU" {
+		t.Errorf("fallback: %q", got)
+	}
+}

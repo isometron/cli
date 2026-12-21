@@ -108,6 +108,20 @@ func TestIsOutOfMemory(t *testing.T) {
 	}
 }
 
+// A harmless allocation warning early in the log (llama.cpp falls back and
+// carries on) must not turn a later, unrelated crash into "did not fit".
+func TestOutOfMemoryOnlyCountsTheEndOfTheLog(t *testing.T) {
+	early := "ggml_backend: failed to allocate pinned buffer, falling back to pageable memory\n"
+	filler := strings.Repeat("llama_model_loader: some line\n", 60)
+	crash := "CUDA error: an illegal memory access was encountered\n"
+	if IsOutOfMemory(early + filler + crash) {
+		t.Error("an early, harmless allocation warning made a crash look like out of memory")
+	}
+	if !IsOutOfMemory(filler + "ggml_metal: out of memory\n" + strings.Repeat("teardown\n", 20)) {
+		t.Error("an out-of-memory message near the end must still count")
+	}
+}
+
 func TestProbe(t *testing.T) {
 	b, err := Probe(fakeBench(t, fakeHelp))
 	if err != nil {

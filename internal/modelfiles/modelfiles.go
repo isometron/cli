@@ -35,16 +35,29 @@ func CacheDir() string {
 
 func modelsCacheDir() string { return filepath.Join(CacheDir(), "models") }
 
+// CheckModelsDir returns an error when dir is set but isn't a folder, so a
+// mistyped --models-dir stops the run instead of every model downloading again.
+func CheckModelsDir(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return fmt.Errorf("--models-dir %s is not a folder", dir)
+	}
+	return nil
+}
+
 // Locate finds a verified copy of the model's file: first in modelsDir (if
 // set), then in the cache. ok is false (with a nil error) when no copy exists.
 // A file in modelsDir that fails verification is reported as a
 // *HashMismatchError and left untouched; a corrupt file in the cache is
-// removed so it can be downloaded again.
-func Locate(m spec.Model, modelsDir string) (path string, ok bool, err error) {
+// removed so it can be downloaded again. When a file has to be hashed (which
+// takes a while for a big model), Locate says so on progress.
+func Locate(m spec.Model, modelsDir string, progress io.Writer) (path string, ok bool, err error) {
 	if modelsDir != "" {
 		p := filepath.Join(modelsDir, m.GGUF.File)
 		if exists(p) {
-			if err := verify(p, m.GGUF.SHA256); err != nil {
+			if err := verifyShowing(p, m.GGUF.SHA256, progress); err != nil {
 				return "", false, err
 			}
 			return p, true, nil
@@ -54,7 +67,7 @@ func Locate(m spec.Model, modelsDir string) (path string, ok bool, err error) {
 	if !exists(p) {
 		return "", false, nil
 	}
-	if err := verify(p, m.GGUF.SHA256); err != nil {
+	if err := verifyShowing(p, m.GGUF.SHA256, progress); err != nil {
 		var hm *HashMismatchError
 		if asMismatch(err, &hm) {
 			os.Remove(p)
@@ -64,6 +77,14 @@ func Locate(m spec.Model, modelsDir string) (path string, ok bool, err error) {
 		return "", false, err
 	}
 	return p, true, nil
+}
+
+// verifyShowing is verify, printing a line first when the file must be hashed.
+func verifyShowing(path, want string, progress io.Writer) error {
+	if !remembered(path, want) {
+		fmt.Fprintf(progress, "Verifying %s (SHA-256)...\n", filepath.Base(path))
+	}
+	return verify(path, want)
 }
 
 // hashFile computes a file's SHA-256. A variable so tests can count calls.
@@ -117,6 +138,17 @@ func IsCached(m spec.Model, modelsDir string) bool {
 	return false
 }
 
+// fullSizeIn reports whether modelsDir holds a full-size copy of the model's
+// file. It is hashed before use, and a mismatch is refused rather than
+// downloaded, so it never needs disk space for a download.
+func fullSizeIn(modelsDir string, m spec.Model) bool {
+	if modelsDir == "" {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(modelsDir, m.GGUF.File))
+	return err == nil && st.Mode().IsRegular() && st.Size() == m.GGUF.SizeBytes
+}
+
 // ModelsCacheDir is where downloaded model files are kept.
 func ModelsCacheDir() string { return modelsCacheDir() }
 
@@ -125,7 +157,7 @@ func ModelsCacheDir() string { return modelsCacheDir() }
 func DownloadSize(models []spec.Model, modelsDir string) int64 {
 	var total int64
 	for _, m := range models {
-		if IsCached(m, modelsDir) {
+		if IsCached(m, modelsDir) || fullSizeIn(modelsDir, m) {
 			continue
 		}
 		need := m.GGUF.SizeBytes

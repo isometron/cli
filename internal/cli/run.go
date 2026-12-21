@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -18,6 +20,7 @@ import (
 	"github.com/isometron/cli/internal/fit"
 	"github.com/isometron/cli/internal/hw"
 	"github.com/isometron/cli/internal/modelfiles"
+	"github.com/isometron/cli/internal/procs"
 	"github.com/isometron/cli/internal/prompt"
 	"github.com/isometron/cli/internal/result"
 	"github.com/isometron/cli/internal/spec"
@@ -26,10 +29,14 @@ import (
 	"github.com/isometron/cli/internal/version"
 )
 
-// stdin and isInteractive are variables so tests can replace them.
+// stdin, isInteractive and listProcesses are variables so tests can replace them.
 var (
 	stdin         io.Reader = os.Stdin
 	isInteractive           = prompt.StdinIsTerminal
+	listProcesses           = func() (string, error) {
+		out, err := exec.Command("ps", "-A", "-o", "args=").Output()
+		return string(out), err
+	}
 )
 
 type runOptions struct {
@@ -52,6 +59,10 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.noUpdateCheck, "no-update-check", os.Getenv("ISOMETRON_NO_UPDATE_CHECK") == "1", "skip checking for a newer CLI")
 	fs.BoolVar(&o.yes, "yes", false, "answer every question with its default (for scripts)")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if err := modelfiles.CheckModelsDir(o.modelsDir); err != nil {
+		fmt.Fprintln(stderr, err)
 		return 2
 	}
 
@@ -90,6 +101,10 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if !acceptBuild(o, build, stdout, stderr) {
 		return 1
 	}
+	servers, ok := acceptOtherServers(o, stdout, stderr)
+	if !ok {
+		return 1
+	}
 	cacheDir := modelfiles.ModelsCacheDir()
 	if free, ok := modelfiles.FreeBytes(cacheDir); ok {
 		if w := diskSpaceWarning(modelfiles.DownloadSize(models, o.modelsDir), free, cacheDir); w != "" {
@@ -111,10 +126,13 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: interrupted; no result file written\n", id)
 		return true
 	}
-	home, _ := os.UserHomeDir()
+	scrubber := result.CurrentScrubber()
 
 	var rows []summary.Row
 	var notes []string
+	if len(servers) > 0 {
+		notes = append(notes, otherServerNote(servers))
+	}
 	failed := false
 	for _, m := range models {
 		path, err := prepare(ctx, m, o.modelsDir, stdout)
@@ -149,7 +167,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 
-		r := result.New(machine, m, build, observed, results, rawLog, home, started)
+		r := result.New(machine, m, build, observed, results, rawLog, scrubber, started)
 		file, err := result.Write(r, o.out)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: writing result: %v\n", m.ID, err)
@@ -163,11 +181,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprint(stdout, cpuFallbackBox(m.ID, observed))
 			}
 		}
-		for _, w := range r.Warnings {
-			if w == result.WarnUnstable {
-				notes = append(notes, fmt.Sprintf("%s: unstable (a metric varied by more than 10%% across the 5 runs; close other apps and run again)", m.ID))
-			}
-		}
+		notes = append(notes, runNotes(m.ID, r.Flags, r.Warnings)...)
 		row := summary.Row{ModelID: m.ID, Results: results}
 		if observed != nil {
 			row.Backend = observed.Backend
@@ -187,6 +201,19 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// runNotes are the warnings about one model repeated under the summary table,
+// so they aren't lost in the scrollback of a long run.
+func runNotes(modelID string, flags, warnings []string) []string {
+	var notes []string
+	if slices.Contains(flags, result.FlagCPUFallback) {
+		notes = append(notes, fmt.Sprintf("%s: did not run fully on the GPU (flagged %s; it won't be compared)", modelID, result.FlagCPUFallback))
+	}
+	if slices.Contains(warnings, result.WarnUnstable) {
+		notes = append(notes, fmt.Sprintf("%s: unstable (a metric varied by more than 10%% across the 5 runs; close other apps and run again)", modelID))
+	}
+	return notes
 }
 
 // cpuFallbackBox is the loud warning for a machine with a GPU that ran on the CPU.
@@ -236,6 +263,42 @@ func acceptBuild(o runOptions, build bench.Build, stdout, stderr io.Writer) bool
 	}
 	fmt.Fprintf(stderr, "Stopped. Run again with --llama-bench pointing to llama.cpp %s.\n", bench.PinnedBuild)
 	return false
+}
+
+// acceptOtherServers warns when another model server is running, since it
+// holds memory and competes for memory bandwidth. Scripts (non-interactive or
+// --yes) continue; at a terminal it asks (default no). It returns the servers
+// found, and false only when the user chose to stop. A process list that
+// can't be read is ignored.
+func acceptOtherServers(o runOptions, stdout, stderr io.Writer) ([]string, bool) {
+	ps, err := listProcesses()
+	if err != nil {
+		return nil, true
+	}
+	servers := procs.OtherServers(ps)
+	if len(servers) == 0 {
+		return nil, true
+	}
+	names := procs.JoinNames(servers)
+	fmt.Fprint(stdout, box(
+		"WARNING: another model server is running: "+names,
+		"It holds memory and competes for memory bandwidth, which can slow",
+		"the benchmark or make larger depths not fit. Quit it for a fair result.",
+	))
+	if !isInteractive() || o.yes {
+		fmt.Fprintf(stdout, "Continuing with %s running.\n", names)
+		return servers, true
+	}
+	if prompt.Confirm(stdin, stdout, "Continue anyway?", true, false, false) {
+		return servers, true
+	}
+	fmt.Fprintf(stderr, "Stopped. Quit %s and run again.\n", names)
+	return nil, false
+}
+
+// otherServerNote repeats the other-server warning under the summary table.
+func otherServerNote(servers []string) string {
+	return fmt.Sprintf("another model server was running (%s), so these results may be slower than this machine can do", procs.JoinNames(servers))
 }
 
 // updateAPIBase is a variable so tests can point it at a fake server.
@@ -339,7 +402,7 @@ func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Mo
 
 // prepare finds a verified copy of the model's file or downloads it.
 func prepare(ctx context.Context, m spec.Model, modelsDir string, stdout io.Writer) (string, error) {
-	path, ok, err := modelfiles.Locate(m, modelsDir)
+	path, ok, err := modelfiles.Locate(m, modelsDir, stdout)
 	var hm *modelfiles.HashMismatchError
 	if errors.As(err, &hm) {
 		return "", fmt.Errorf("%v\nThis file won't be used. Remove or replace it, or run without --models-dir to download the pinned file", err)

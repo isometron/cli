@@ -5,6 +5,7 @@ package hw
 import (
 	"fmt"
 	"os/exec"
+	"runtime"
 	"strings"
 )
 
@@ -17,6 +18,9 @@ func Detect() (Machine, error) {
 	cpu, mem, err := ParseSysctl(string(out))
 	if err != nil {
 		return Machine{}, err
+	}
+	if cpu == "" {
+		cpu = CPUName("", "", runtime.GOARCH)
 	}
 	m := Machine{OSFamily: "darwin", OS: "macOS", CPU: cpu, RAMBytes: mem}
 	if strings.HasPrefix(cpu, "Apple ") {

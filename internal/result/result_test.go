@@ -107,7 +107,7 @@ func TestScrubHomeInRawLog(t *testing.T) {
 	}
 	model := qwen4b(t)
 	model.GGUF.File = home + "/models/" + model.GGUF.File
-	r := New(m4, model, build, metalObserved(), results, "=== llama-bench -m "+home+"/x.gguf\nerror at "+home+"/y", home, measure)
+	r := New(m4, model, build, metalObserved(), results, "=== llama-bench -m "+home+"/x.gguf\nerror at "+home+"/y", Scrubber{Homes: []string{home}}, measure)
 	b, _ := json.Marshal(r)
 	if strings.Contains(string(b), home) {
 		t.Errorf("result still contains the home directory:\n%s", b)
@@ -122,8 +122,13 @@ func TestNoHostnameOrUser(t *testing.T) {
 	if err != nil {
 		t.Skip("no home directory")
 	}
-	raw := "=== llama-bench -m " + filepath.Join(home, "models", "x.gguf") + "\nload_tensors: offloaded 37/37 layers to GPU\n"
-	r := New(m4, qwen4b(t), build, metalObserved(), []bench.DepthResult{okDepth(0, metric(36, 36, 36, 36, 36))}, raw, home, measure)
+	u, err := user.Current()
+	if err != nil {
+		t.Skip("no current user")
+	}
+	raw := "=== llama-bench -m " + filepath.Join(home, "models", "x.gguf") + "\nload_tensors: offloaded 37/37 layers to GPU\n" +
+		"llama_model_load: /Volumes/T7/" + u.Username + "/models/x.gguf\n"
+	r := New(m4, qwen4b(t), build, metalObserved(), []bench.DepthResult{okDepth(0, metric(36, 36, 36, 36, 36))}, raw, CurrentScrubber(), measure)
 	b, _ := json.Marshal(r)
 
 	var identifying []string
@@ -144,7 +149,7 @@ func TestNoHostnameOrUser(t *testing.T) {
 }
 
 func TestWriteFileName(t *testing.T) {
-	r := New(m4, qwen4b(t), build, metalObserved(), []bench.DepthResult{okDepth(0, metric(36, 36, 36, 36, 36))}, "", "/Users/dylan", measure)
+	r := New(m4, qwen4b(t), build, metalObserved(), []bench.DepthResult{okDepth(0, metric(36, 36, 36, 36, 36))}, "", Scrubber{Homes: []string{"/Users/dylan"}}, measure)
 	dir := filepath.Join(t.TempDir(), "isometron-results")
 	path, err := Write(r, dir)
 	if err != nil {
@@ -201,7 +206,7 @@ func TestGoldenResult(t *testing.T) {
 		},
 	}
 	for name, results := range cases {
-		r := New(m4, qwen4b(t), build, &obs, results, string(okLog), "/Users/tester", measure)
+		r := New(m4, qwen4b(t), build, &obs, results, string(okLog), Scrubber{Homes: []string{"/Users/tester"}}, measure)
 		b, err := Marshal(r)
 		if err != nil {
 			t.Fatal(err)
@@ -214,9 +219,18 @@ func TestGoldenResult(t *testing.T) {
 		}
 	}
 
-	// Nothing ran: settings must be null, flags and warnings empty arrays (not null).
-	r := New(pi, qwen4b(t), build, nil, []bench.DepthResult{{Depth: 0, Status: "error", Reason: "llama-bench exited with status 1"}}, "", "/home/pi", measure)
+	// A VM that lists no CPU name still writes a valid file.
+	vm := pi
+	vm.Board, vm.CPU = "", hw.CPUName("processor\t: 0\n", "", "arm64")
+	r := New(vm, qwen4b(t), build, nil, []bench.DepthResult{{Depth: 0, Status: "error", Reason: "llama-bench exited with status 1"}}, "", Scrubber{}, measure)
 	b, _ := Marshal(r)
+	if err := os.WriteFile(filepath.Join(out, "result-vm-no-cpu-name.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Nothing ran: settings must be null, flags and warnings empty arrays (not null).
+	r = New(pi, qwen4b(t), build, nil, []bench.DepthResult{{Depth: 0, Status: "error", Reason: "llama-bench exited with status 1"}}, "", Scrubber{Homes: []string{"/home/pi"}}, measure)
+	b, _ = Marshal(r)
 	for _, want := range []string{`"settings": null`, `"flags": []`, `"warnings": []`, `"apple_chip": null`, `"gpu_driver": null`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("nothing-ran result lacks %s:\n%s", want, b)
@@ -224,5 +238,38 @@ func TestGoldenResult(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(out, "result-nothing-ran.json"), b, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestScrubUsernameOutsideHome(t *testing.T) {
+	sc := Scrubber{Homes: []string{"/home/dylan"}, Users: []string{"dylan"}}
+	in := "loaded /home/dylan/m.gguf and /mnt/dylan/models/m.gguf and /media/dylan\nat /srv/dylan: done (/x/dylan)"
+	want := "loaded ~/m.gguf and /mnt/<user>/models/m.gguf and /media/<user>\nat /srv/<user>: done (/x/<user>)"
+	if got := sc.Scrub(in); got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	if got := sc.Scrub("/a/dylan/dylan/b"); got != "/a/<user>/<user>/b" {
+		t.Errorf("repeated segment: %q", got)
+	}
+	for _, s := range []string{"dylanfoo /x/dylans/y /x/my-dylan/z", "user dylan ran it"} {
+		if got := sc.Scrub(s); got != s {
+			t.Errorf("not a whole path segment, but changed: %q", got)
+		}
+	}
+}
+
+func TestScrubSkipsCommonFolderNames(t *testing.T) {
+	sc := Scrubber{Homes: []string{"/home/lib"}, Users: []string{"lib", "root", "share", "Users"}}
+	in := "/usr/lib/x.so /usr/share/y /root/z /Users/w"
+	if got := sc.Scrub(in); got != in {
+		t.Errorf("mangled: %q", got)
+	}
+}
+
+// Under sudo the process runs as root, but paths are the invoking user's.
+func TestScrubSudoUsersHome(t *testing.T) {
+	sc := Scrubber{Homes: []string{"/root", "/home/pi"}, Users: []string{"root", "pi"}}
+	if got := sc.Scrub("-m /home/pi/m.gguf -o /media/pi/out /root/x"); got != "-m ~/m.gguf -o /media/<user>/out ~/x" {
+		t.Errorf("got %q", got)
 	}
 }

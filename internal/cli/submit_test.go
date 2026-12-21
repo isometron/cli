@@ -1,0 +1,189 @@
+package cli
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// fakePlatform answers POST /submissions with answers[filename] (status code
+// and body) and counts requests. It insists on the key "k".
+func fakePlatform(t *testing.T, answers map[string]string) (*httptest.Server, *atomic.Int32, *[]string) {
+	t.Helper()
+	var calls atomic.Int32
+	var names []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		io.Copy(io.Discard, r.Body)
+		if r.URL.Path != "/submissions" || r.Header.Get("X-Admin-Key") != "k" {
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"detail":"Wrong admin key."}`)
+			return
+		}
+		name := r.URL.Query().Get("filename")
+		names = append(names, name)
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, answers[name])
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ISOMETRON_ADMIN_KEY", "k")
+	t.Setenv("ISOMETRON_API_URL", srv.URL)
+	return srv, &calls, &names
+}
+
+func resultFile(t *testing.T, dir, name string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(`{"schema_version":"0.1"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestSubmitPrintsEachOutcome(t *testing.T) {
+	fakePlatform(t, map[string]string{
+		"a.json": `{"id":1,"status":"published","reasons":[],"errors":[],"run_id":12}`,
+		"b.json": `{"id":2,"status":"needs_review","reasons":["new_hardware","flagged:cpu_fallback"],"errors":[],"run_id":null}`,
+		"c.json": `{"id":3,"status":"duplicate","reasons":[],"errors":[],"run_id":null}`,
+	})
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	code := Main([]string{"submit", resultFile(t, dir, "a.json"), resultFile(t, dir, "b.json"), resultFile(t, dir, "c.json")}, &out, &errb)
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0 (stderr %q)", code, errb.String())
+	}
+	want := "a.json: published (run 12)\n" +
+		"b.json: waiting for review: new hardware, flagged cpu_fallback\n" +
+		"c.json: already on the platform\n" +
+		"\nSent 3 files: 1 published, 1 waiting for review, 1 already on the platform.\n"
+	if out.String() != want {
+		t.Errorf("stdout:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+func TestSubmitRejectedExitsOne(t *testing.T) {
+	fakePlatform(t, map[string]string{
+		"a.json": `{"id":1,"status":"rejected","reasons":[],"errors":["$.model.sha256: not in the spec v0.1 standard model set"],"run_id":null}`,
+	})
+	var out, errb bytes.Buffer
+	if code := Main([]string{"submit", resultFile(t, t.TempDir(), "a.json")}, &out, &errb); code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(out.String(), "a.json: rejected\n    $.model.sha256: not in the spec v0.1 standard model set\n") {
+		t.Errorf("stdout = %q", out.String())
+	}
+}
+
+func TestSubmitRefusesBadFilesLocally(t *testing.T) {
+	_, calls, _ := fakePlatform(t, map[string]string{"good.json": `{"id":1,"status":"published","reasons":[],"errors":[],"run_id":5}`})
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.json")
+	if err := os.WriteFile(big, bytes.Repeat([]byte(" "), 6<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code := Main([]string{"submit", filepath.Join(dir, "missing.json"), big, resultFile(t, dir, "good.json")}, &out, &errb)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("requests = %d, want 1 (only the good file)", n)
+	}
+	for _, want := range []string{"missing.json: not sent: no such file", "big.json: not sent:", "good.json: published (run 5)", "2 files weren't sent."} {
+		if !strings.Contains(out.String()+errb.String(), want) {
+			t.Errorf("output lacks %q:\n%s%s", want, out.String(), errb.String())
+		}
+	}
+}
+
+func TestSubmitExplainsAuthFailures(t *testing.T) {
+	srv, calls, _ := fakePlatform(t, nil)
+	dir := t.TempDir()
+	files := []string{"submit", resultFile(t, dir, "a.json"), resultFile(t, dir, "b.json")}
+
+	t.Setenv("ISOMETRON_ADMIN_KEY", "wrong")
+	var out, errb bytes.Buffer
+	if code := Main(files, &out, &errb); code != 1 {
+		t.Errorf("401: exit code = %d, want 1", code)
+	}
+	if all := out.String() + errb.String(); !strings.Contains(all, "The platform refused the key in ISOMETRON_ADMIN_KEY.") || strings.Contains(all, "rejected") {
+		t.Errorf("401 output = %q", all)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("401: requests = %d, want 1 (stop after the first)", n)
+	}
+
+	off := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"detail":"Not Found"}`)
+	}))
+	defer off.Close()
+	_ = srv
+	out.Reset()
+	errb.Reset()
+	if code := Main(append(files, "--url", off.URL), &out, &errb); code != 1 {
+		t.Errorf("404: exit code = %d, want 1", code)
+	}
+	if all := out.String() + errb.String(); !strings.Contains(all, "Submissions are switched off on "+off.URL) {
+		t.Errorf("404 output = %q", all)
+	}
+}
+
+func TestSubmitNeedsKey(t *testing.T) {
+	t.Setenv("ISOMETRON_ADMIN_KEY", "")
+	var out, errb bytes.Buffer
+	if code := Main([]string{"submit", resultFile(t, t.TempDir(), "a.json")}, &out, &errb); code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(errb.String(), "Set ISOMETRON_ADMIN_KEY") {
+		t.Errorf("stderr = %q", errb.String())
+	}
+}
+
+func TestSubmitUnreachable(t *testing.T) {
+	t.Setenv("ISOMETRON_ADMIN_KEY", "k")
+	var out, errb bytes.Buffer
+	if code := Main([]string{"submit", "--url", "http://127.0.0.1:1", resultFile(t, t.TempDir(), "a.json")}, &out, &errb); code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(out.String()+errb.String(), "Can't reach the platform at http://127.0.0.1:1") {
+		t.Errorf("output = %q", out.String()+errb.String())
+	}
+}
+
+func TestSubmitRefusesPlainHTTPToOtherHosts(t *testing.T) {
+	t.Setenv("ISOMETRON_ADMIN_KEY", "k")
+	var out, errb bytes.Buffer
+	if code := Main([]string{"submit", "--url", "http://192.168.1.5:8000", resultFile(t, t.TempDir(), "a.json")}, &out, &errb); code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(errb.String(), "Use https://") {
+		t.Errorf("stderr = %q", errb.String())
+	}
+}
+
+func TestSubmitsAFolder(t *testing.T) {
+	_, _, names := fakePlatform(t, map[string]string{
+		"20261209-231523_qwen3-4b.json":   `{"id":1,"status":"duplicate","reasons":[],"errors":[],"run_id":null}`,
+		"20261209-231650_qwen3.5-9b.json": `{"id":2,"status":"duplicate","reasons":[],"errors":[],"run_id":null}`,
+	})
+	dir := t.TempDir()
+	resultFile(t, dir, "20261209-231650_qwen3.5-9b.json")
+	resultFile(t, dir, "20261209-231523_qwen3-4b.json")
+	if err := os.WriteFile(filepath.Join(dir, "host-20261209-231000.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := Main([]string{"submit", dir}, &out, &errb); code != 0 {
+		t.Errorf("exit code = %d, want 0 (%s%s)", code, out.String(), errb.String())
+	}
+	if got := strings.Join(*names, " "); got != "20261209-231523_qwen3-4b.json 20261209-231650_qwen3.5-9b.json" {
+		t.Errorf("sent %q", got)
+	}
+}

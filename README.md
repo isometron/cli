@@ -2,7 +2,7 @@
 
 Comparable, version-pinned benchmarks for local LLMs.
 
-> **Status: early.** v0.1.0 is the first release; expect rough edges. It implements [spec v0.1](https://github.com/isometron/methodology/blob/main/spec-v0.1.md).
+> **Status: early.** v0.2.0 is the current release; expect rough edges. It implements [spec v0.1](https://github.com/isometron/methodology/blob/main/spec-v0.1.md).
 
 ## What it does
 
@@ -22,7 +22,7 @@ Download the archive for your machine from the [releases page](https://github.co
 
 ```sh
 # macOS (Apple Silicon); for Linux use linux_amd64 or linux_arm64
-VERSION=0.1.0
+VERSION=0.2.0
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_darwin_arm64.tar.gz
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
 shasum -a 256 --ignore-missing -c checksums.txt
@@ -46,12 +46,29 @@ You need llama.cpp's `llama-bench`, build b13041 ([releases](https://github.com/
 
 It picks the standard models that fit your machine, downloads them (checked by SHA-256), runs each at depths 0, 8K and 32K, and writes one JSON result file per model to `isometron-results/`. `./isometron run -h` lists the options.
 
+Before it starts, it checks for other model servers (llama-server, Ollama, LM Studio, vLLM). A running server holds memory and competes for memory bandwidth, so the CLI warns and asks whether to continue; scripts and `--yes` continue, and the warning is repeated at the end of the run.
+
+To use model files you already have, pass `--models-dir FOLDER` (or set `ISOMETRON_MODELS_DIR`). Each file is checked by SHA-256 before use (once; the result is remembered), a file that doesn't match is never used, and a folder that doesn't exist stops the run.
+
+## Submit results
+
+`isometron submit` sends result files to the Isometron platform. Until contributor accounts exist, only the platform's maintainer can submit: it needs the platform's admin key.
+
+```sh
+export ISOMETRON_ADMIN_KEY=…                  # the platform's admin key
+export ISOMETRON_API_URL=https://…            # the platform's address (default http://127.0.0.1:8000)
+./isometron submit isometron-results          # every .json file in the folder
+./isometron submit isometron-results/20261218-231048_qwen3-4b.json
+```
+
+Each file is published at once, waits for the maintainer's review (for example, new hardware), is reported as already on the platform, or is rejected with the reasons. Files are checked before sending (at most 5 MB, valid JSON), and sending a file twice is safe. The key is only sent over `https://`, or over `http://` to this machine itself. `--url` overrides `ISOMETRON_API_URL` for one command.
+
 ## Run on a rented NVIDIA GPU
 
 `scripts/rented-gpu.sh` sets up and runs everything on a rented Linux x86-64 GPU machine (RunPod, Vast.ai, or similar) whose NVIDIA driver supports CUDA 12.8 or newer. On the machine:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/isometron/cli/v0.1.0/scripts/rented-gpu.sh
+curl -fsSLO https://raw.githubusercontent.com/isometron/cli/v0.2.0/scripts/rented-gpu.sh
 chmod +x rented-gpu.sh
 tmux new -s bench          # so a dropped SSH connection doesn't stop the run
 ./rented-gpu.sh            # or: ./rented-gpu.sh --models qwen3-4b
@@ -64,7 +81,7 @@ It downloads llama.cpp's pinned CUDA build and the isometron release (checked ag
 Tested on a Raspberry Pi 5 (8 GB) with 64-bit Raspberry Pi OS (Debian 13). A 32-bit OS won't work. llama.cpp's Ubuntu arm64 build runs as is on Raspberry Pi OS, so there's nothing to compile:
 
 ```sh
-VERSION=0.1.0
+VERSION=0.2.0
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_linux_arm64.tar.gz
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
 sha256sum --ignore-missing -c checksums.txt

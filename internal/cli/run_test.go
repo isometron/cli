@@ -2,11 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -173,5 +175,79 @@ func TestOtherBuildWarnsAndContinuesInScripts(t *testing.T) {
 	var out, errOut strings.Builder
 	if acceptBuild(runOptions{}, other, &out, &errOut) {
 		t.Error("interactive, Enter: acceptBuild = true, want false (default no)")
+	}
+}
+
+func TestRunNotesRepeatCPUFallback(t *testing.T) {
+	got := runNotes("qwen3-4b", []string{"cpu_fallback"}, []string{"unstable"})
+	want := []string{
+		"qwen3-4b: did not run fully on the GPU (flagged cpu_fallback; it won't be compared)",
+		"qwen3-4b: unstable (a metric varied by more than 10% across the 5 runs; close other apps and run again)",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("runNotes = %q, want %q", got, want)
+	}
+	if got := runNotes("qwen3-4b", []string{}, []string{}); len(got) != 0 {
+		t.Errorf("a clean run has notes: %q", got)
+	}
+}
+
+func withProcesses(t *testing.T, ps string, err error) {
+	t.Helper()
+	old := listProcesses
+	listProcesses = func() (string, error) { return ps, err }
+	t.Cleanup(func() { listProcesses = old })
+}
+
+func TestRunWarnsAboutOtherServersAndContinuesInScripts(t *testing.T) {
+	for _, extra := range [][]string{nil, {"--yes"}} {
+		noNetwork(t)
+		withProcesses(t, "/usr/local/bin/ollama serve", nil)
+		var out, errb bytes.Buffer
+		args := append([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, extra...)
+		Main(args, &out, &errb)
+		all := out.String() + errb.String()
+		for _, want := range []string{"WARNING: another model server is running: Ollama", "Continuing with Ollama running.", "downloading"} {
+			if !strings.Contains(all, want) {
+				t.Errorf("%v: output lacks %q:\n%s", extra, want, all)
+			}
+		}
+	}
+}
+
+func TestRunStopsAtOtherServerWhenUserSaysNo(t *testing.T) {
+	noNetwork(t)
+	withProcesses(t, "/usr/local/bin/llama-server -m x\n/Applications/LM Studio.app/Contents/MacOS/LM Studio", nil)
+	isInteractive = func() bool { return true }
+	defer func() { isInteractive = func() bool { return false } }()
+	stdin = strings.NewReader("n\n")
+	defer func() { stdin = strings.NewReader("") }()
+	var out, errb bytes.Buffer
+	code := Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if got := errb.String(); !strings.Contains(got, "Stopped. Quit LM Studio and llama-server and run again.") {
+		t.Errorf("stderr = %q", got)
+	}
+	if strings.Contains(strings.ToLower(out.String()), "downloading") {
+		t.Errorf("continued after no:\n%s", out.String())
+	}
+}
+
+func TestProcessListFailureIsIgnored(t *testing.T) {
+	noNetwork(t)
+	withProcesses(t, "", errors.New("ps: not found"))
+	var out, errb bytes.Buffer
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	all := out.String() + errb.String()
+	if strings.Contains(all, "another model server") || !strings.Contains(all, "downloading") {
+		t.Errorf("a failed process list should be silent and the run should continue:\n%s", all)
+	}
+}
+
+func TestOtherServerNote(t *testing.T) {
+	if got, want := otherServerNote([]string{"LM Studio", "Ollama"}), "another model server was running (LM Studio and Ollama), so these results may be slower than this machine can do"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

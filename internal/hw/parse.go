@@ -75,6 +75,23 @@ func ParseCPUInfo(s string) string {
 	return ""
 }
 
+// CPUName is the CPU's name for the result file, which must not be empty:
+// /proc/cpuinfo's name, else lscpu's "Model name", else "unknown <arch> CPU"
+// (some ARM VMs list neither).
+func CPUName(cpuinfo, lscpu, arch string) string {
+	if name := ParseCPUInfo(cpuinfo); name != "" {
+		return name
+	}
+	for _, line := range lines(lscpu) {
+		if rest, ok := strings.CutPrefix(line, "Model name:"); ok {
+			if name := strings.TrimSpace(rest); name != "" && name != "-" {
+				return name
+			}
+		}
+	}
+	return "unknown " + arch + " CPU"
+}
+
 // ParseOSRelease returns NAME and VERSION_ID from /etc/os-release.
 func ParseOSRelease(s string) (name, version string) {
 	for _, line := range lines(s) {
