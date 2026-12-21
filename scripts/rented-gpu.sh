@@ -11,6 +11,63 @@
 # doesn't stop the benchmark.
 set -euo pipefail
 
+# redact_host_record removes what identifies this machine or its rental from
+# the host record (stdin to stdout): GPU serials, UUIDs and board, part and
+# PCI IDs, and the RunPod / Vast.ai IDs. Model, driver, PCIe link, power
+# limits and clocks stay.
+redact_host_record() {
+	awk '
+	BEGIN {
+		n = split("serial number|gpu uuid|gpu pdi|board id|gpu part number|module id|bus id|bus|device|domain|minor number|image version", keys, "|")
+		for (i = 1; i <= n; i++) drop[keys[i]] = 1
+	}
+	/^(runpod_pod_id|vast_container_label):/ { next }
+	/^GPU [0-9A-Fa-f]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+\.[0-9A-Fa-f]+[[:space:]]*$/ { print "GPU (bus id removed)"; next }
+	{
+		line = $0
+		if (index(line, " : ") > 0) {
+			key = line
+			sub(/[[:space:]]*:.*/, "", key)
+			sub(/^[[:space:]]+/, "", key)
+			key = tolower(key)
+			if ((key in drop) || key ~ /serial|uuid/) {
+				sub(/ : .*/, " : (removed)", line)
+			}
+		}
+		print line
+	}'
+}
+
+# unpack_llama extracts llama.cpp's release archive and its CUDA runtime into
+# a staging folder and moves the result to $LLAMA_DIR only when both
+# succeeded, so an interrupted unpack never leaves a half-installed llama-bench
+# for the next run to find.
+unpack_llama() {
+	local tarball="$1" cudart="$2" stage="$WORK/.llama-staging"
+	rm -rf "$stage"
+	mkdir -p "$stage"
+	tar xzf "$tarball" --no-same-owner -C "$stage" &&
+		tar xzf "$cudart" --no-same-owner --strip-components=1 -C "$stage/llama-$LLAMA_TAG" &&
+		[ -x "$stage/llama-$LLAMA_TAG/llama-bench" ] || {
+		rm -rf "$stage"
+		return 1
+	}
+	install_llama_from "$stage/llama-$LLAMA_TAG"
+	rm -rf "$stage"
+}
+
+# install_llama_from moves a complete llama.cpp folder into place.
+install_llama_from() {
+	rm -rf "$LLAMA_DIR"
+	mv "$1" "$LLAMA_DIR"
+}
+
+# Tests load the functions above without running anything.
+if [ -n "${ISOMETRON_SOURCE_ONLY:-}" ]; then
+	# shellcheck disable=SC2317 # exit runs when the script is executed, not sourced
+	return 0 2>/dev/null || exit 0
+fi
+
 ISOMETRON_VERSION="v0.1.0"
 MODELS=""
 
@@ -98,8 +155,12 @@ build_llama_from_source() {
 	cmake -S "$WORK/llama.cpp-src" -B "$WORK/llama.cpp-src/build" -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release \
 		-DLLAMA_BUILD_NUMBER="${LLAMA_TAG#b}"
 	cmake --build "$WORK/llama.cpp-src/build" --target llama-bench -j "$(nproc)"
-	mkdir -p "$LLAMA_DIR"
-	cp -a "$WORK/llama.cpp-src/build/bin/." "$LLAMA_DIR/"
+	local stage="$WORK/.llama-staging"
+	rm -rf "$stage"
+	mkdir -p "$stage/llama-$LLAMA_TAG"
+	cp -a "$WORK/llama.cpp-src/build/bin/." "$stage/llama-$LLAMA_TAG/"
+	install_llama_from "$stage/llama-$LLAMA_TAG"
+	rm -rf "$stage"
 }
 
 if [ -x "$LLAMA_BENCH" ]; then
@@ -112,8 +173,7 @@ else
 		curl -fL# --retry 3 -o "$cudart.part" "$LLAMA_URL/$cudart"; then
 		mv "$tarball.part" "$tarball"
 		mv "$cudart.part" "$cudart"
-		tar xzf "$tarball" --no-same-owner
-		tar xzf "$cudart" --no-same-owner --strip-components=1 -C "$LLAMA_DIR"
+		unpack_llama "$tarball" "$cudart" || die "could not unpack llama.cpp $LLAMA_TAG; run the script again to download it again"
 		rm -f "$tarball" "$cudart"
 	else
 		rm -f "$tarball.part" "$cudart.part"
@@ -153,12 +213,10 @@ mkdir -p "$RESULTS"
 HOST_RECORD="$RESULTS/host-$(date -u +%Y%m%d-%H%M%S).txt"
 log "Saving the host record to $HOST_RECORD"
 {
-	echo "# Host record for an isometron run (not uploaded anywhere)"
+	echo "# Host record for an isometron run (not uploaded anywhere; serials and IDs removed)"
 	echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	echo "isometron: $ISOMETRON_VERSION  llama.cpp: $LLAMA_TAG"
-	echo "runpod_pod_id: ${RUNPOD_POD_ID:-}"
 	echo "runpod_gpu_count: ${RUNPOD_GPU_COUNT:-}"
-	echo "vast_container_label: ${VAST_CONTAINERLABEL:-}"
 	echo "nproc: $(nproc)"
 	for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
 		[ -r "$f" ] && echo "cgroup_memory_limit ($f): $(cat "$f")"
@@ -178,7 +236,7 @@ log "Saving the host record to $HOST_RECORD"
 	echo
 	echo "## nvidia-smi -q (PCIe link, power limits, clocks)"
 	nvidia-smi -q
-} >"$HOST_RECORD" 2>&1
+} 2>&1 | redact_host_record >"$HOST_RECORD"
 
 # --- check llama-bench starts ---------------------------------------------
 missing_libs() { ldd "$LLAMA_BENCH" 2>/dev/null | awk '/not found/ {print $1}' | sort -u; }
