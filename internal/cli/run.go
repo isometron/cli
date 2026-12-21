@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -163,11 +164,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprint(stdout, cpuFallbackBox(m.ID, observed))
 			}
 		}
-		for _, w := range r.Warnings {
-			if w == result.WarnUnstable {
-				notes = append(notes, fmt.Sprintf("%s: unstable (a metric varied by more than 10%% across the 5 runs; close other apps and run again)", m.ID))
-			}
-		}
+		notes = append(notes, runNotes(m.ID, r.Flags, r.Warnings)...)
 		row := summary.Row{ModelID: m.ID, Results: results}
 		if observed != nil {
 			row.Backend = observed.Backend
@@ -187,6 +184,19 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// runNotes are the warnings about one model repeated under the summary table,
+// so they aren't lost in the scrollback of a long run.
+func runNotes(modelID string, flags, warnings []string) []string {
+	var notes []string
+	if slices.Contains(flags, result.FlagCPUFallback) {
+		notes = append(notes, fmt.Sprintf("%s: did not run fully on the GPU (flagged %s; it won't be compared)", modelID, result.FlagCPUFallback))
+	}
+	if slices.Contains(warnings, result.WarnUnstable) {
+		notes = append(notes, fmt.Sprintf("%s: unstable (a metric varied by more than 10%% across the 5 runs; close other apps and run again)", modelID))
+	}
+	return notes
 }
 
 // cpuFallbackBox is the loud warning for a machine with a GPU that ran on the CPU.

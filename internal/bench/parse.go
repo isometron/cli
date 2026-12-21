@@ -134,14 +134,34 @@ var oomMarkers = []string{
 	"erroroutofdevicememory",
 }
 
-// IsOutOfMemory reports whether a failed run's log shows an out-of-memory error
-// (Metal, CUDA, Vulkan or a failed allocation).
+// oomTailLines is how much of the end of a failed run's log is searched for an
+// out-of-memory message. The error that ended the run is near the end (in a
+// real Metal log, 12 lines from it); earlier allocation warnings can be
+// harmless, since llama.cpp falls back and carries on.
+const oomTailLines = 40
+
+// IsOutOfMemory reports whether a failed run's log ends with an out-of-memory
+// error (Metal, CUDA, Vulkan or a failed allocation).
 func IsOutOfMemory(stderr string) bool {
-	s := strings.ToLower(stderr)
+	s := strings.ToLower(tail(stderr, oomTailLines))
 	for _, m := range oomMarkers {
 		if strings.Contains(s, m) {
 			return true
 		}
 	}
 	return false
+}
+
+// tail returns the last n non-empty lines of s.
+func tail(s string, n int) string {
+	var keep []string
+	for _, l := range strings.Split(s, "\n") {
+		if strings.TrimSpace(l) != "" {
+			keep = append(keep, l)
+		}
+	}
+	if len(keep) > n {
+		keep = keep[len(keep)-n:]
+	}
+	return strings.Join(keep, "\n")
 }

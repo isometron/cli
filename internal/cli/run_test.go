@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -173,5 +174,19 @@ func TestOtherBuildWarnsAndContinuesInScripts(t *testing.T) {
 	var out, errOut strings.Builder
 	if acceptBuild(runOptions{}, other, &out, &errOut) {
 		t.Error("interactive, Enter: acceptBuild = true, want false (default no)")
+	}
+}
+
+func TestRunNotesRepeatCPUFallback(t *testing.T) {
+	got := runNotes("qwen3-4b", []string{"cpu_fallback"}, []string{"unstable"})
+	want := []string{
+		"qwen3-4b: did not run fully on the GPU (flagged cpu_fallback; it won't be compared)",
+		"qwen3-4b: unstable (a metric varied by more than 10% across the 5 runs; close other apps and run again)",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("runNotes = %q, want %q", got, want)
+	}
+	if got := runNotes("qwen3-4b", []string{}, []string{}); len(got) != 0 {
+		t.Errorf("a clean run has notes: %q", got)
 	}
 }
