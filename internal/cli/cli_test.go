@@ -10,6 +10,7 @@ import (
 func init() {
 	stdin = strings.NewReader("")
 	isInteractive = func() bool { return false }
+	listProcesses = func() (string, error) { return "", nil } // tests never see this machine's servers
 }
 
 func TestVersionCommand(t *testing.T) {

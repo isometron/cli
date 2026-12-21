@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"slices"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"github.com/isometron/cli/internal/fit"
 	"github.com/isometron/cli/internal/hw"
 	"github.com/isometron/cli/internal/modelfiles"
+	"github.com/isometron/cli/internal/procs"
 	"github.com/isometron/cli/internal/prompt"
 	"github.com/isometron/cli/internal/result"
 	"github.com/isometron/cli/internal/spec"
@@ -27,10 +29,14 @@ import (
 	"github.com/isometron/cli/internal/version"
 )
 
-// stdin and isInteractive are variables so tests can replace them.
+// stdin, isInteractive and listProcesses are variables so tests can replace them.
 var (
 	stdin         io.Reader = os.Stdin
 	isInteractive           = prompt.StdinIsTerminal
+	listProcesses           = func() (string, error) {
+		out, err := exec.Command("ps", "-A", "-o", "args=").Output()
+		return string(out), err
+	}
 )
 
 type runOptions struct {
@@ -95,6 +101,10 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if !acceptBuild(o, build, stdout, stderr) {
 		return 1
 	}
+	servers, ok := acceptOtherServers(o, stdout, stderr)
+	if !ok {
+		return 1
+	}
 	cacheDir := modelfiles.ModelsCacheDir()
 	if free, ok := modelfiles.FreeBytes(cacheDir); ok {
 		if w := diskSpaceWarning(modelfiles.DownloadSize(models, o.modelsDir), free, cacheDir); w != "" {
@@ -120,6 +130,9 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 
 	var rows []summary.Row
 	var notes []string
+	if len(servers) > 0 {
+		notes = append(notes, otherServerNote(servers))
+	}
 	failed := false
 	for _, m := range models {
 		path, err := prepare(ctx, m, o.modelsDir, stdout)
@@ -250,6 +263,42 @@ func acceptBuild(o runOptions, build bench.Build, stdout, stderr io.Writer) bool
 	}
 	fmt.Fprintf(stderr, "Stopped. Run again with --llama-bench pointing to llama.cpp %s.\n", bench.PinnedBuild)
 	return false
+}
+
+// acceptOtherServers warns when another model server is running, since it
+// holds memory and competes for memory bandwidth. Scripts (non-interactive or
+// --yes) continue; at a terminal it asks (default no). It returns the servers
+// found, and false only when the user chose to stop. A process list that
+// can't be read is ignored.
+func acceptOtherServers(o runOptions, stdout, stderr io.Writer) ([]string, bool) {
+	ps, err := listProcesses()
+	if err != nil {
+		return nil, true
+	}
+	servers := procs.OtherServers(ps)
+	if len(servers) == 0 {
+		return nil, true
+	}
+	names := procs.JoinNames(servers)
+	fmt.Fprint(stdout, box(
+		"WARNING: another model server is running: "+names,
+		"It holds memory and competes for memory bandwidth, which can slow",
+		"the benchmark or make larger depths not fit. Quit it for a fair result.",
+	))
+	if !isInteractive() || o.yes {
+		fmt.Fprintf(stdout, "Continuing with %s running.\n", names)
+		return servers, true
+	}
+	if prompt.Confirm(stdin, stdout, "Continue anyway?", true, false, false) {
+		return servers, true
+	}
+	fmt.Fprintf(stderr, "Stopped. Quit %s and run again.\n", names)
+	return nil, false
+}
+
+// otherServerNote repeats the other-server warning under the summary table.
+func otherServerNote(servers []string) string {
+	return fmt.Sprintf("another model server was running (%s), so these results may be slower than this machine can do", procs.JoinNames(servers))
 }
 
 // updateAPIBase is a variable so tests can point it at a fake server.
