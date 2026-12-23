@@ -24,6 +24,7 @@ import (
 	"github.com/isometron/cli/internal/prompt"
 	"github.com/isometron/cli/internal/result"
 	"github.com/isometron/cli/internal/spec"
+	"github.com/isometron/cli/internal/submit"
 	"github.com/isometron/cli/internal/summary"
 	"github.com/isometron/cli/internal/update"
 	"github.com/isometron/cli/internal/version"
@@ -46,6 +47,8 @@ type runOptions struct {
 	llamaBench    string
 	noUpdateCheck bool
 	yes           bool
+	submit        bool
+	url           string
 }
 
 func runRun(args []string, stdout, stderr io.Writer) int {
@@ -58,8 +61,21 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.llamaBench, "llama-bench", "", "path to llama-bench (default: llama-bench on PATH)")
 	fs.BoolVar(&o.noUpdateCheck, "no-update-check", os.Getenv("ISOMETRON_NO_UPDATE_CHECK") == "1", "skip checking for a newer CLI")
 	fs.BoolVar(&o.yes, "yes", false, "answer every question with its default (for scripts)")
+	fs.BoolVar(&o.submit, "submit", false, "submit the results to the platform when done, without asking")
+	fs.StringVar(&o.url, "url", "", "platform address for submitting (env ISOMETRON_API_URL; default "+defaultAPIURL+")")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	// With --submit, check where results will go before an hour of benchmarking.
+	if o.submit {
+		if err := submit.CheckURL(platformURL(o.url)); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		if _, _, err := credentialFor(platformURL(o.url)); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
 	}
 	if err := modelfiles.CheckModelsDir(o.modelsDir); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -130,6 +146,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 
 	var rows []summary.Row
 	var notes []string
+	var written []string
 	if len(servers) > 0 {
 		notes = append(notes, otherServerNote(servers))
 	}
@@ -174,6 +191,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 			failed = true
 			continue
 		}
+		written = append(written, file)
 		fmt.Fprintf(stdout, "%s: done in %s, saved %s\n", m.ID, time.Since(started).Round(time.Second), file)
 
 		for _, f := range r.Flags {
@@ -197,6 +215,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "\nResults saved to %s\n", o.out)
 	}
+	offerSubmit(o, written, ctx.Err() != nil, stdout)
 	if failed {
 		return 1
 	}
@@ -414,4 +433,72 @@ func prepare(ctx context.Context, m spec.Model, modelsDir string, stdout io.Writ
 		return path, nil
 	}
 	return modelfiles.Download(ctx, m, stdout)
+}
+
+// offerSubmit offers to send the files this run wrote (v0.3 design §6). It asks
+// only at a terminal without --yes; --submit sends without asking; signed out,
+// it says how to submit later; in scripts it says nothing. After Ctrl-C it
+// never sends. It returns nothing on purpose: submitting never changes run's
+// exit code, since the results are saved either way.
+func offerSubmit(o runOptions, files []string, interrupted bool, stdout io.Writer) {
+	if len(files) == 0 {
+		return
+	}
+	later := fmt.Sprintf("`isometron submit%s %s`", urlFlag(o.url), shellArg(o.out))
+	if interrupted {
+		if o.submit {
+			fmt.Fprintf(stdout, "\nStopped, so nothing was submitted. Send these later with %s.\n", later)
+		}
+		return
+	}
+	asking := isInteractive() && !o.yes
+	if !o.submit && !asking {
+		return
+	}
+	base := platformURL(o.url)
+	cred, signedIn, err := credentialFor(base)
+	if err != nil {
+		fmt.Fprintf(stdout, "\nNot submitting: %v\n", err)
+		return
+	}
+	if !signedIn {
+		fmt.Fprintf(stdout, "\nTo submit these, run `isometron login%s`, then %s.\n", urlFlag(o.url), later)
+		return
+	}
+	if err := submit.CheckURL(base); err != nil {
+		fmt.Fprintf(stdout, "\nNot submitting: %v\n", err)
+		return
+	}
+	who := "with your token"
+	if cred.Source == "login" {
+		who = "as " + cred.Login
+	}
+	what := plural(len(files), "result")
+	if o.submit {
+		fmt.Fprintf(stdout, "\nSubmitting %s to %s %s.\n", what, base, who)
+	} else {
+		fmt.Fprintln(stdout)
+		if !prompt.Confirm(stdin, stdout, fmt.Sprintf("Submit %s to %s %s?", what, base, who), true, false, false) {
+			return
+		}
+	}
+	if !submitFiles(files, base, cred, stdout) {
+		fmt.Fprintf(stdout, "Your results are saved in %s; send them again with %s.\n", o.out, later)
+	}
+}
+
+// shellArg quotes a path for a suggested command only when it needs it.
+func shellArg(s string) string {
+	if s == "" || strings.ContainsAny(s, " \t'\"$`\\") {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+// urlFlag repeats a non-default --url in a suggested command.
+func urlFlag(u string) string {
+	if u == "" {
+		return ""
+	}
+	return " --url " + u
 }

@@ -4,7 +4,7 @@
 /dist/
 
 # Benchmark results and local caches
-/isometron-results/
+isometron-results/
 
 # OS
 .DS_Store

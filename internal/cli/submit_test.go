@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/isometron/cli/internal/auth"
 )
 
 // fakePlatform answers POST /submissions with answers[filename] (status code
@@ -135,13 +138,14 @@ func TestSubmitExplainsAuthFailures(t *testing.T) {
 	}
 }
 
-func TestSubmitNeedsKey(t *testing.T) {
+func TestSubmitNotSignedIn(t *testing.T) {
 	t.Setenv("ISOMETRON_ADMIN_KEY", "")
+	t.Setenv("ISOMETRON_API_URL", "http://localhost:8000")
 	var out, errb bytes.Buffer
 	if code := Main([]string{"submit", resultFile(t, t.TempDir(), "a.json")}, &out, &errb); code != 2 {
 		t.Errorf("exit code = %d, want 2", code)
 	}
-	if !strings.Contains(errb.String(), "Set ISOMETRON_ADMIN_KEY") {
+	if !strings.Contains(errb.String(), "Not signed in to http://localhost:8000. Run `isometron login`.") {
 		t.Errorf("stderr = %q", errb.String())
 	}
 }
@@ -185,5 +189,104 @@ func TestSubmitsAFolder(t *testing.T) {
 	}
 	if got := strings.Join(*names, " "); got != "20261209-231523_qwen3-4b.json 20261209-231650_qwen3.5-9b.json" {
 		t.Errorf("sent %q", got)
+	}
+}
+
+func TestDefaultPlatformIsLocalhost(t *testing.T) {
+	t.Setenv("ISOMETRON_API_URL", "")
+	if got := platformURL(""); got != "http://localhost:8000" {
+		t.Errorf("default = %q", got)
+	}
+	t.Setenv("ISOMETRON_API_URL", "https://api.example/")
+	if got := platformURL(""); got != "https://api.example" {
+		t.Errorf("env = %q", got)
+	}
+	if got := platformURL("http://127.0.0.1:9/"); got != "http://127.0.0.1:9" {
+		t.Errorf("flag = %q", got)
+	}
+}
+
+// ---------- v0.3: submitting as yourself ----------
+
+// headerPlatform records each submission's auth headers and answers 201 published,
+// or the given refusal.
+func headerPlatform(t *testing.T, refuse string) (*[]http.Header, string) {
+	t.Helper()
+	var seen []http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		seen = append(seen, r.Header.Clone())
+		if refuse != "" {
+			w.WriteHeader(401)
+			fmt.Fprintf(w, `{"detail":"x","code":%q}`, refuse)
+			return
+		}
+		w.WriteHeader(201)
+		io.WriteString(w, `{"id":1,"status":"published","reasons":[],"errors":[],"run_id":7}`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("ISOMETRON_API_URL", srv.URL)
+	t.Setenv("ISOMETRON_ADMIN_KEY", "")
+	t.Setenv("ISOMETRON_TOKEN", "")
+	return &seen, srv.URL
+}
+
+func TestSubmitUsesSavedLogin(t *testing.T) {
+	seen, addr := headerPlatform(t, "")
+	t.Setenv("ISOMETRON_ADMIN_KEY", "k")
+	if err := auth.Save(addr, auth.Credential{Token: "iso_saved", Login: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := Main([]string{"submit", resultFile(t, t.TempDir(), "a.json")}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, out.String(), errb.String())
+	}
+	h := (*seen)[0]
+	if h.Get("Authorization") != "Bearer iso_saved" || h.Get("X-Admin-Key") != "" {
+		t.Errorf("headers: %v", h)
+	}
+}
+
+func TestSubmitEnvTokenWins(t *testing.T) {
+	seen, addr := headerPlatform(t, "")
+	auth.Save(addr, auth.Credential{Token: "iso_saved", Login: "alice"})
+	t.Setenv("ISOMETRON_TOKEN", "iso_env")
+	var out, errb bytes.Buffer
+	Main([]string{"submit", resultFile(t, t.TempDir(), "a.json")}, &out, &errb)
+	if got := (*seen)[0].Get("Authorization"); got != "Bearer iso_env" {
+		t.Errorf("Authorization = %q", got)
+	}
+}
+
+func TestSubmitFallsBackToAdminKey(t *testing.T) {
+	seen, _ := headerPlatform(t, "")
+	t.Setenv("ISOMETRON_ADMIN_KEY", "k")
+	var out, errb bytes.Buffer
+	Main([]string{"submit", resultFile(t, t.TempDir(), "a.json")}, &out, &errb)
+	h := (*seen)[0]
+	if h.Get("X-Admin-Key") != "k" || h.Get("Authorization") != "" {
+		t.Errorf("headers: %v", h)
+	}
+}
+
+func TestSubmitExpiredTokenMessage(t *testing.T) {
+	_, addr := headerPlatform(t, "token_expired")
+	auth.Save(addr, auth.Credential{Token: "iso_old", Login: "alice"})
+	var out, errb bytes.Buffer
+	code := Main([]string{"submit", resultFile(t, t.TempDir(), "a.json")}, &out, &errb)
+	all := out.String() + errb.String()
+	if code != 1 || !strings.Contains(all, "Your sign-in expired after 90 days unused. Run `isometron login`.") {
+		t.Errorf("exit %d:\n%s", code, all)
+	}
+}
+
+func TestSubmitEnvTokenRefusedSaysReplaceIt(t *testing.T) {
+	headerPlatform(t, "token_revoked")
+	t.Setenv("ISOMETRON_TOKEN", "iso_bad")
+	var out, errb bytes.Buffer
+	Main([]string{"submit", resultFile(t, t.TempDir(), "a.json")}, &out, &errb)
+	if all := out.String() + errb.String(); !strings.Contains(all, "Your sign-in was revoked. Replace ISOMETRON_TOKEN") {
+		t.Errorf("output:\n%s", all)
 	}
 }

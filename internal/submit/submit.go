@@ -32,11 +32,13 @@ type Outcome struct {
 	RunID   *int     `json:"run_id"`
 }
 
-// HTTPError is a non-201 answer: Code is the HTTP status, Detail the
-// platform's message when it sent one.
+// HTTPError is an answer the platform didn't mean as success: Code is the
+// HTTP status, Detail the platform's message, ErrCode its machine-readable
+// code ("token_expired", …) when it sent one.
 type HTTPError struct {
-	Code   int
-	Detail string
+	Code    int
+	Detail  string
+	ErrCode string
 }
 
 func (e *HTTPError) Error() string {
@@ -46,12 +48,22 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("%s (HTTP %d)", e.Detail, e.Code)
 }
 
-// Client posts result files. HTTP defaults to a client with a 60 s timeout
-// that never follows redirects.
+// Client talks to the platform. Token (an Isometron API token) is sent as
+// Authorization: Bearer; Key (the admin key) only when there is no Token.
+// HTTP defaults to a client with a 60 s timeout that never follows redirects.
 type Client struct {
 	BaseURL string
+	Token   string
 	Key     string
 	HTTP    *http.Client
+}
+
+// Me is who a token belongs to (GET /me).
+type Me struct {
+	Login   string `json:"login"`
+	Name    string `json:"name"`
+	Tier    string `json:"tier"`
+	IsAdmin bool   `json:"is_admin"`
 }
 
 // noRedirects stops the client at a redirect. Go forwards custom headers such
@@ -59,40 +71,123 @@ type Client struct {
 // host or over plain http://.
 func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-// Send posts one file's bytes unchanged, named name.
-func (c Client) Send(ctx context.Context, name string, body []byte) (Outcome, error) {
-	u := strings.TrimRight(c.BaseURL, "/") + "/submissions?filename=" + url.QueryEscape(name)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
-	if err != nil {
-		return Outcome{}, err
+// do sends one request and returns the body of an answer with status want.
+// Any other answer is an *HTTPError; a redirect is never followed.
+func (c Client) do(ctx context.Context, method, path, contentType string, body []byte, want int) ([]byte, error) {
+	u := strings.TrimRight(c.BaseURL, "/") + path
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Admin-Key", c.Key)
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	if err != nil {
+		return nil, err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	} else if c.Key != "" {
+		req.Header.Set("X-Admin-Key", c.Key)
+	}
 	hc := c.HTTP
 	if hc == nil {
 		hc = &http.Client{Timeout: 60 * time.Second, CheckRedirect: noRedirects}
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return Outcome{}, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return Outcome{}, err
+		return nil, err
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return Outcome{}, &HTTPError{Code: resp.StatusCode, Detail: fmt.Sprintf(
+		return nil, &HTTPError{Code: resp.StatusCode, Detail: fmt.Sprintf(
 			"the platform redirected to %s; use that address with --url or ISOMETRON_API_URL", resp.Header.Get("Location"))}
 	}
-	if resp.StatusCode != http.StatusCreated {
-		return Outcome{}, &HTTPError{Code: resp.StatusCode, Detail: detail(b)}
+	if resp.StatusCode != want {
+		return nil, &HTTPError{Code: resp.StatusCode, Detail: detail(b), ErrCode: errCode(b)}
+	}
+	return b, nil
+}
+
+// Send posts one file's bytes unchanged, named name.
+func (c Client) Send(ctx context.Context, name string, body []byte) (Outcome, error) {
+	b, err := c.do(ctx, http.MethodPost, "/submissions?filename="+url.QueryEscape(name), "application/json", body, http.StatusCreated)
+	if err != nil {
+		return Outcome{}, err
 	}
 	var out Outcome
 	if err := json.Unmarshal(b, &out); err != nil {
 		return Outcome{}, fmt.Errorf("the platform's answer isn't the expected JSON: %w", err)
 	}
 	return out, nil
+}
+
+// CLIConfig asks which GitHub app this platform trusts for CLI sign-in.
+func (c Client) CLIConfig(ctx context.Context) (string, error) {
+	b, err := c.do(ctx, http.MethodGet, "/auth/cli/config", "", nil, http.StatusOK)
+	if err != nil {
+		return "", err
+	}
+	var a struct {
+		ClientID string `json:"github_client_id"`
+	}
+	if err := json.Unmarshal(b, &a); err != nil || a.ClientID == "" {
+		return "", errors.New("the platform's sign-in settings are incomplete (no GitHub client ID)")
+	}
+	return a.ClientID, nil
+}
+
+// ExchangeGitHub trades a device-flow GitHub token for an Isometron token.
+// The GitHub token goes to the platform only, in this one request.
+func (c Client) ExchangeGitHub(ctx context.Context, githubToken, name string) (token, login string, err error) {
+	body, _ := json.Marshal(map[string]string{"github_token": githubToken, "name": name})
+	b, err := c.do(ctx, http.MethodPost, "/auth/cli", "application/json", body, http.StatusOK)
+	if err != nil {
+		return "", "", err
+	}
+	var a struct {
+		Token string `json:"token"`
+		Login string `json:"login"`
+	}
+	if err := json.Unmarshal(b, &a); err != nil || a.Token == "" {
+		return "", "", errors.New("the platform's answer had no token")
+	}
+	return a.Token, a.Login, nil
+}
+
+// Me asks who the token belongs to.
+func (c Client) Me(ctx context.Context) (Me, error) {
+	b, err := c.do(ctx, http.MethodGet, "/me", "", nil, http.StatusOK)
+	if err != nil {
+		return Me{}, err
+	}
+	var m Me
+	if err := json.Unmarshal(b, &m); err != nil {
+		return Me{}, fmt.Errorf("the platform's answer isn't the expected JSON: %w", err)
+	}
+	return m, nil
+}
+
+// RevokeToken revokes the token this client sends (isometron logout).
+func (c Client) RevokeToken(ctx context.Context) error {
+	_, err := c.do(ctx, http.MethodDelete, "/me/token", "", nil, http.StatusNoContent)
+	return err
+}
+
+// errCode is the platform's {"code": "..."} on a refusal, or "".
+func errCode(b []byte) string {
+	var d struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(b, &d) == nil {
+		return d.Code
+	}
+	return ""
 }
 
 // detail is FastAPI's {"detail": "..."} message, or a short piece of the body.
@@ -171,7 +266,7 @@ func CheckURL(raw string) error {
 		return fmt.Errorf("%s isn't a web address (use https://…)", raw)
 	}
 	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
-		return fmt.Errorf("Use https:// so the key isn't sent unencrypted (http:// is only allowed for this machine): %s", raw)
+		return fmt.Errorf("Use https:// so your sign-in isn't sent unencrypted (http:// is only allowed for this machine): %s", raw)
 	}
 	return nil
 }
