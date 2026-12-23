@@ -44,7 +44,7 @@ You need llama.cpp's `llama-bench`, build b13041 ([releases](https://github.com/
 ./isometron run --llama-bench /path/to/llama-bench
 ```
 
-It picks the standard models that fit your machine, downloads them (checked by SHA-256), runs each at depths 0, 8K and 32K, and writes one JSON result file per model to `isometron-results/`. `./isometron run -h` lists the options.
+It picks the standard models that fit your machine, downloads them (checked by SHA-256), runs each at depths 0, 8K and 32K, and writes one JSON result file per model to `isometron-results/`. `./isometron run -h` lists the options. If you're signed in (see "Sign in"), it offers to submit the new results when it's done (default no); `--submit` submits them without asking, for scripts.
 
 Before it starts, it checks for other model servers (llama-server, Ollama, LM Studio, vLLM). A running server holds memory and competes for memory bandwidth, so the CLI warns and asks whether to continue; scripts and `--yes` continue, and the warning is repeated at the end of the run.
 

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/isometron/cli/internal/auth"
 	"github.com/isometron/cli/internal/bench"
 	"github.com/isometron/cli/internal/version"
 )
@@ -249,5 +250,93 @@ func TestProcessListFailureIsIgnored(t *testing.T) {
 func TestOtherServerNote(t *testing.T) {
 	if got, want := otherServerNote([]string{"LM Studio", "Ollama"}), "another model server was running (LM Studio and Ollama), so these results may be slower than this machine can do"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// ---------- v0.3: offering to submit at the end of a run ----------
+
+func offerSetup(t *testing.T, signedIn bool, refuse string) (*[]http.Header, string, []string) {
+	t.Helper()
+	seen, addr := headerPlatform(t, refuse)
+	if signedIn {
+		if err := auth.Save(addr, auth.Credential{Token: "iso_saved", Login: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	return seen, addr, []string{resultFile(t, dir, "a.json"), resultFile(t, dir, "b.json")}
+}
+
+func interactive(t *testing.T, answer string) {
+	t.Helper()
+	isInteractive = func() bool { return true }
+	stdin = strings.NewReader(answer)
+	t.Cleanup(func() {
+		isInteractive = func() bool { return false }
+		stdin = strings.NewReader("")
+	})
+}
+
+func TestOfferSubmitAsksAndSends(t *testing.T) {
+	seen, addr, files := offerSetup(t, true, "")
+	interactive(t, "y\n")
+	var out bytes.Buffer
+	offerSubmit(runOptions{out: "isometron-results"}, files, &out)
+	if !strings.Contains(out.String(), "Submit 2 results to "+addr+" as alice? [y/N]") {
+		t.Errorf("no prompt:\n%s", out.String())
+	}
+	if len(*seen) != 2 || !strings.Contains(out.String(), "a.json: published (run 7)") {
+		t.Errorf("sent %d:\n%s", len(*seen), out.String())
+	}
+}
+
+func TestOfferSubmitDefaultNo(t *testing.T) {
+	seen, _, files := offerSetup(t, true, "")
+	interactive(t, "\n")
+	var out bytes.Buffer
+	offerSubmit(runOptions{out: "isometron-results"}, files, &out)
+	if len(*seen) != 0 {
+		t.Errorf("sent %d without a yes", len(*seen))
+	}
+}
+
+func TestOfferSubmitNeverAsksInScripts(t *testing.T) {
+	seen, _, files := offerSetup(t, true, "")
+	var out bytes.Buffer
+	offerSubmit(runOptions{out: "isometron-results"}, files, &out) // non-interactive
+	interactive(t, "y\n")
+	offerSubmit(runOptions{out: "isometron-results", yes: true}, files, &out) // --yes
+	if strings.Contains(out.String(), "[y/N]") || len(*seen) != 0 {
+		t.Errorf("asked or sent in a script (%d sent):\n%s", len(*seen), out.String())
+	}
+}
+
+func TestRunSubmitFlagSendsWithoutAsking(t *testing.T) {
+	seen, _, files := offerSetup(t, true, "")
+	var out bytes.Buffer
+	offerSubmit(runOptions{out: "isometron-results", submit: true, yes: true}, files, &out)
+	if len(*seen) != 2 || strings.Contains(out.String(), "[y/N]") {
+		t.Errorf("sent %d:\n%s", len(*seen), out.String())
+	}
+}
+
+func TestOfferSubmitHintWhenSignedOut(t *testing.T) {
+	seen, _, files := offerSetup(t, false, "")
+	interactive(t, "y\n")
+	var out bytes.Buffer
+	offerSubmit(runOptions{out: "isometron-results"}, files, &out)
+	if !strings.Contains(out.String(), "To submit these, run `isometron login`, then `isometron submit isometron-results`.") || len(*seen) != 0 {
+		t.Errorf("sent %d:\n%s", len(*seen), out.String())
+	}
+}
+
+func TestSubmissionFailureKeepsRunExitCode(t *testing.T) {
+	// offerSubmit returns nothing, so a refused submission can't change run's
+	// exit code; it says the results are saved and how to send them again.
+	_, _, files := offerSetup(t, true, "token_expired")
+	var out bytes.Buffer
+	offerSubmit(runOptions{out: "isometron-results", submit: true}, files, &out)
+	if !strings.Contains(out.String(), "Your results are saved in isometron-results") {
+		t.Errorf("output:\n%s", out.String())
 	}
 }
