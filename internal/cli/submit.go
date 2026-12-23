@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/isometron/cli/internal/auth"
 	"github.com/isometron/cli/internal/submit"
 )
 
@@ -67,9 +68,13 @@ func runSubmit(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	key := os.Getenv("ISOMETRON_ADMIN_KEY")
-	if key == "" {
-		fmt.Fprintln(stderr, "Set ISOMETRON_ADMIN_KEY to the platform's admin key.")
+	cred, signedIn, err := credentialFor(base)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if !signedIn {
+		fmt.Fprintf(stderr, "Not signed in to %s. Run `isometron login`.\n", base)
 		return 2
 	}
 	files, err := submit.ExpandPaths(paths)
@@ -77,8 +82,42 @@ func runSubmit(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	if !submitFiles(files, base, cred, stdout) {
+		return 1
+	}
+	return 0
+}
 
-	client := submit.Client{BaseURL: base, Key: key}
+// credential is what submit signs in with; Source says where it came from
+// ("env-token", "login" or "admin-key"), for messages.
+type credential struct {
+	Token, Key, Login, Source string
+}
+
+// credentialFor picks the sign-in for a platform: ISOMETRON_TOKEN, else the
+// saved login, else ISOMETRON_ADMIN_KEY (until platform v1.0). ok is false
+// when there is none.
+func credentialFor(addr string) (credential, bool, error) {
+	if t := os.Getenv("ISOMETRON_TOKEN"); t != "" {
+		return credential{Token: t, Source: "env-token"}, true, nil
+	}
+	c, ok, err := auth.Load(addr)
+	if err != nil {
+		return credential{}, false, err
+	}
+	if ok {
+		return credential{Token: c.Token, Login: c.Login, Source: "login"}, true, nil
+	}
+	if k := os.Getenv("ISOMETRON_ADMIN_KEY"); k != "" {
+		return credential{Key: k, Source: "admin-key"}, true, nil
+	}
+	return credential{}, false, nil
+}
+
+// submitFiles sends files with cred, printing a line per file and a summary.
+// It returns false when any file was rejected or couldn't be sent.
+func submitFiles(files []string, base string, cred credential, stdout io.Writer) bool {
+	client := submit.Client{BaseURL: base, Token: cred.Token, Key: cred.Key}
 	counts := map[string]int{}
 	sent, notSent := 0, 0
 	failed := false
@@ -93,7 +132,7 @@ func runSubmit(args []string, stdout, stderr io.Writer) int {
 		}
 		out, err := client.Send(context.Background(), name, body)
 		if err != nil {
-			msg, stop := sendError(err, base)
+			msg, stop := sendError(err, base, cred.Source)
 			fmt.Fprintf(stdout, "%s: not sent: %s\n", name, msg)
 			notSent++
 			failed = true
@@ -136,19 +175,23 @@ func runSubmit(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "%s %s sent.\n", plural(notSent, "file"), verb)
 	}
-	if failed {
-		return 1
-	}
-	return 0
+	return !failed
 }
 
 // sendError explains a failed send, and whether the rest should be skipped.
-func sendError(err error, base string) (msg string, stop bool) {
+// source is where the credential came from, so a refusal says how to fix it.
+func sendError(err error, base, source string) (msg string, stop bool) {
 	var he *submit.HTTPError
 	if errors.As(err, &he) {
 		switch he.Code {
 		case http.StatusUnauthorized:
-			return "The platform refused the key in ISOMETRON_ADMIN_KEY.", true
+			switch source {
+			case "admin-key":
+				return "The platform refused the key in ISOMETRON_ADMIN_KEY.", true
+			case "env-token":
+				return refusal(he.ErrCode) + " Replace ISOMETRON_TOKEN, or unset it and run `isometron login`.", true
+			}
+			return refusal(he.ErrCode) + " Run `isometron login`.", true
 		case http.StatusNotFound:
 			return fmt.Sprintf("Submissions are switched off on %s, or it isn't the Isometron API.", base), true
 		}
