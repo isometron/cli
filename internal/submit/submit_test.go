@@ -97,7 +97,7 @@ func TestCheckURL(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"http://192.168.1.5:8000", "http://api.isometron.dev", "http://localhost.evil.com"} {
-		if err := CheckURL(bad); err == nil || !strings.Contains(err.Error(), "Use https:// so the key isn't sent unencrypted") {
+		if err := CheckURL(bad); err == nil || !strings.Contains(err.Error(), "Use https:// so your sign-in isn't sent unencrypted") {
 			t.Errorf("CheckURL(%q) = %v, want the https message", bad, err)
 		}
 	}

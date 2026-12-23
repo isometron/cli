@@ -266,7 +266,7 @@ func CheckURL(raw string) error {
 		return fmt.Errorf("%s isn't a web address (use https://…)", raw)
 	}
 	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
-		return fmt.Errorf("Use https:// so the key isn't sent unencrypted (http:// is only allowed for this machine): %s", raw)
+		return fmt.Errorf("Use https:// so your sign-in isn't sent unencrypted (http:// is only allowed for this machine): %s", raw)
 	}
 	return nil
 }

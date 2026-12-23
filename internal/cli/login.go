@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -44,13 +45,34 @@ func refusal(code string) string {
 	}
 }
 
-// reachError explains a request that got no usable answer.
+// reachError explains a request that got no usable answer: only a network
+// failure reads as "can't reach"; anything else is said as it is.
 func reachError(err error, base string) string {
 	var he *submit.HTTPError
-	if errors.As(err, &he) {
+	var ne net.Error
+	switch {
+	case errors.As(err, &he):
 		return he.Error()
+	case errors.Is(err, context.Canceled):
+		return "Stopped."
+	case errors.As(err, &ne):
+		return fmt.Sprintf("Can't reach the platform at %s. Is it running?", base)
 	}
-	return fmt.Sprintf("Can't reach the platform at %s. Is it running?", base)
+	return err.Error()
+}
+
+// deadToken reports whether the platform refused a token as invalid, revoked
+// or expired: only then is it safe to forget it.
+func deadToken(err error) bool {
+	var he *submit.HTTPError
+	if !errors.As(err, &he) || he.Code != http.StatusUnauthorized {
+		return false
+	}
+	switch he.ErrCode {
+	case "token_invalid", "token_revoked", "token_expired":
+		return true
+	}
+	return false
 }
 
 // authFlags parses a command's flags and checks the platform address. ok is
@@ -82,6 +104,12 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 	}
 	if *name == "" {
 		*name = tokenName()
+	}
+	// Check the credentials file before anything is issued, so a problem with
+	// it can't leave a fresh sign-in on the platform that was never saved.
+	if _, _, err := auth.Load(base); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -174,8 +202,7 @@ func runLogout(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	err = submit.Client{BaseURL: base, Token: c.Token}.RevokeToken(context.Background())
-	var he *submit.HTTPError
-	if err != nil && !(errors.As(err, &he) && he.Code == http.StatusUnauthorized) {
+	if err != nil && !deadToken(err) {
 		fmt.Fprintf(stderr, "Couldn't revoke the sign-in: %s\n", reachError(err, base))
 		fmt.Fprintln(stderr, "It's still saved here and may still work. Try again, or revoke it on your Tokens page and then run `isometron logout --forget`.")
 		return 1

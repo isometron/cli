@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -35,12 +37,13 @@ func fakeGitHubDevice(t *testing.T, poll map[string]any) {
 
 // fakeAuthPlatform answers the platform's sign-in endpoints and records requests.
 type fakeAuthPlatform struct {
-	calls     atomic.Int32
-	name      string
-	revoke    int // status for DELETE /me/token
-	meCode    int
-	meBody    string
-	configOff bool
+	calls      atomic.Int32
+	name       string
+	revoke     int // status for DELETE /me/token
+	revokeBody string
+	meCode     int
+	meBody     string
+	configOff  bool
 }
 
 func (p *fakeAuthPlatform) start(t *testing.T) string {
@@ -70,6 +73,7 @@ func (p *fakeAuthPlatform) start(t *testing.T) string {
 			io.WriteString(w, p.meBody)
 		case "DELETE /me/token":
 			w.WriteHeader(p.revoke)
+			io.WriteString(w, p.revokeBody)
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -217,7 +221,7 @@ func TestLogoutRevokesAndForgets(t *testing.T) {
 }
 
 func TestLogoutForgetsARefusedToken(t *testing.T) {
-	p := &fakeAuthPlatform{revoke: 401}
+	p := &fakeAuthPlatform{revoke: 401, revokeBody: `{"detail":"x","code":"token_revoked"}`}
 	addr := p.start(t)
 	saveLogin(t, addr)
 	if code, out := runCmd("logout"); code != 0 {
@@ -290,5 +294,50 @@ func TestWhoamiExpired(t *testing.T) {
 	code, out := runCmd("whoami")
 	if code != 1 || !strings.Contains(out, "Your sign-in expired after 90 days unused. Run `isometron login`.") {
 		t.Errorf("exit %d:\n%s", code, out)
+	}
+}
+
+func TestLogoutKeepsTokenOnOtherRefusals(t *testing.T) {
+	// A 401 the platform didn't mean as "this token is dead" (a proxy that strips
+	// Authorization answers token_missing) must not forget a token that may work.
+	p := &fakeAuthPlatform{revoke: 401}
+	p.revokeBody = `{"detail":"x","code":"token_missing"}`
+	addr := p.start(t)
+	saveLogin(t, addr)
+	if code, out := runCmd("logout"); code != 1 || !strings.Contains(out, "logout --forget") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if _, ok, _ := auth.Load(addr); !ok {
+		t.Error("forgot a token that may still work")
+	}
+}
+
+func TestLoginChecksCredentialsFileFirst(t *testing.T) {
+	fakeGitHubDevice(t, map[string]any{"access_token": "gho_x"})
+	p := &fakeAuthPlatform{}
+	addr := p.start(t)
+	saveLogin(t, addr)
+	if err := os.Chmod(auth.Path(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out := runCmd("login")
+	if code != 1 || !strings.Contains(out, "chmod 600") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if p.calls.Load() != 0 {
+		t.Errorf("%d platform requests before the file problem was reported", p.calls.Load())
+	}
+}
+
+func TestStoppedLoginDoesNotSayUnreachable(t *testing.T) {
+	// Ctrl-C while asking the platform for its settings is "Stopped", not "can't reach".
+	p := &fakeAuthPlatform{}
+	addr := p.start(t)
+	_ = addr
+	if got := reachError(context.Canceled, "http://x"); strings.Contains(got, "Can't reach") {
+		t.Errorf("reachError(Canceled) = %q", got)
+	}
+	if got := reachError(errors.New("the platform's answer had no token"), "http://x"); !strings.Contains(got, "had no token") {
+		t.Errorf("reachError(other) = %q", got)
 	}
 }

@@ -281,7 +281,7 @@ func TestOfferSubmitAsksAndSends(t *testing.T) {
 	seen, addr, files := offerSetup(t, true, "")
 	interactive(t, "y\n")
 	var out bytes.Buffer
-	offerSubmit(runOptions{out: "isometron-results"}, files, &out)
+	offerSubmit(runOptions{out: "isometron-results"}, files, false, &out)
 	if !strings.Contains(out.String(), "Submit 2 results to "+addr+" as alice? [y/N]") {
 		t.Errorf("no prompt:\n%s", out.String())
 	}
@@ -294,7 +294,7 @@ func TestOfferSubmitDefaultNo(t *testing.T) {
 	seen, _, files := offerSetup(t, true, "")
 	interactive(t, "\n")
 	var out bytes.Buffer
-	offerSubmit(runOptions{out: "isometron-results"}, files, &out)
+	offerSubmit(runOptions{out: "isometron-results"}, files, false, &out)
 	if len(*seen) != 0 {
 		t.Errorf("sent %d without a yes", len(*seen))
 	}
@@ -303,9 +303,9 @@ func TestOfferSubmitDefaultNo(t *testing.T) {
 func TestOfferSubmitNeverAsksInScripts(t *testing.T) {
 	seen, _, files := offerSetup(t, true, "")
 	var out bytes.Buffer
-	offerSubmit(runOptions{out: "isometron-results"}, files, &out) // non-interactive
+	offerSubmit(runOptions{out: "isometron-results"}, files, false, &out) // non-interactive
 	interactive(t, "y\n")
-	offerSubmit(runOptions{out: "isometron-results", yes: true}, files, &out) // --yes
+	offerSubmit(runOptions{out: "isometron-results", yes: true}, files, false, &out) // --yes
 	if strings.Contains(out.String(), "[y/N]") || len(*seen) != 0 {
 		t.Errorf("asked or sent in a script (%d sent):\n%s", len(*seen), out.String())
 	}
@@ -314,7 +314,7 @@ func TestOfferSubmitNeverAsksInScripts(t *testing.T) {
 func TestRunSubmitFlagSendsWithoutAsking(t *testing.T) {
 	seen, _, files := offerSetup(t, true, "")
 	var out bytes.Buffer
-	offerSubmit(runOptions{out: "isometron-results", submit: true, yes: true}, files, &out)
+	offerSubmit(runOptions{out: "isometron-results", submit: true, yes: true}, files, false, &out)
 	if len(*seen) != 2 || strings.Contains(out.String(), "[y/N]") {
 		t.Errorf("sent %d:\n%s", len(*seen), out.String())
 	}
@@ -324,7 +324,7 @@ func TestOfferSubmitHintWhenSignedOut(t *testing.T) {
 	seen, _, files := offerSetup(t, false, "")
 	interactive(t, "y\n")
 	var out bytes.Buffer
-	offerSubmit(runOptions{out: "isometron-results"}, files, &out)
+	offerSubmit(runOptions{out: "isometron-results"}, files, false, &out)
 	if !strings.Contains(out.String(), "To submit these, run `isometron login`, then `isometron submit isometron-results`.") || len(*seen) != 0 {
 		t.Errorf("sent %d:\n%s", len(*seen), out.String())
 	}
@@ -335,8 +335,40 @@ func TestSubmissionFailureKeepsRunExitCode(t *testing.T) {
 	// exit code; it says the results are saved and how to send them again.
 	_, _, files := offerSetup(t, true, "token_expired")
 	var out bytes.Buffer
-	offerSubmit(runOptions{out: "isometron-results", submit: true}, files, &out)
+	offerSubmit(runOptions{out: "isometron-results", submit: true}, files, false, &out)
 	if !strings.Contains(out.String(), "Your results are saved in isometron-results") {
 		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestInterruptedRunNeverSubmits(t *testing.T) {
+	seen, _, files := offerSetup(t, true, "")
+	var out bytes.Buffer
+	offerSubmit(runOptions{out: "isometron-results", submit: true}, files, true, &out)
+	if len(*seen) != 0 {
+		t.Errorf("sent %d after Ctrl-C", len(*seen))
+	}
+	if !strings.Contains(out.String(), "isometron submit isometron-results") {
+		t.Errorf("no way to send them later:\n%s", out.String())
+	}
+}
+
+func TestOfferSilentInScriptsEvenWhenSignedOut(t *testing.T) {
+	_, _, files := offerSetup(t, false, "")
+	var out bytes.Buffer
+	offerSubmit(runOptions{out: "isometron-results"}, files, false, &out)
+	if out.Len() != 0 {
+		t.Errorf("printed in a script:\n%s", out.String())
+	}
+}
+
+func TestRunSubmitChecksTheAddressUpFront(t *testing.T) {
+	var out, errb bytes.Buffer
+	code := Main([]string{"run", "--submit", "--url", "http://192.168.1.5:8000", "--no-update-check", "--models", "qwen3-4b"}, &out, &errb)
+	if code != 2 || !strings.Contains(errb.String(), "Use https://") {
+		t.Errorf("exit %d:\n%s%s", code, out.String(), errb.String())
+	}
+	if strings.Contains(out.String(), "Machine:") {
+		t.Error("the run started before the address was checked")
 	}
 }

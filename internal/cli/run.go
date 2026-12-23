@@ -66,6 +66,17 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	// With --submit, check where results will go before an hour of benchmarking.
+	if o.submit {
+		if err := submit.CheckURL(platformURL(o.url)); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		if _, _, err := credentialFor(platformURL(o.url)); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	}
 	if err := modelfiles.CheckModelsDir(o.modelsDir); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
@@ -204,7 +215,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "\nResults saved to %s\n", o.out)
 	}
-	offerSubmit(o, written, stdout)
+	offerSubmit(o, written, ctx.Err() != nil, stdout)
 	if failed {
 		return 1
 	}
@@ -426,10 +437,22 @@ func prepare(ctx context.Context, m spec.Model, modelsDir string, stdout io.Writ
 
 // offerSubmit offers to send the files this run wrote (v0.3 design §6). It asks
 // only at a terminal without --yes; --submit sends without asking; signed out,
-// it says how to submit later. It returns nothing on purpose: submitting never
-// changes run's exit code, since the results are saved either way.
-func offerSubmit(o runOptions, files []string, stdout io.Writer) {
+// it says how to submit later; in scripts it says nothing. After Ctrl-C it
+// never sends. It returns nothing on purpose: submitting never changes run's
+// exit code, since the results are saved either way.
+func offerSubmit(o runOptions, files []string, interrupted bool, stdout io.Writer) {
 	if len(files) == 0 {
+		return
+	}
+	later := fmt.Sprintf("`isometron submit%s %s`", urlFlag(o.url), shellArg(o.out))
+	if interrupted {
+		if o.submit {
+			fmt.Fprintf(stdout, "\nStopped, so nothing was submitted. Send these later with %s.\n", later)
+		}
+		return
+	}
+	asking := isInteractive() && !o.yes
+	if !o.submit && !asking {
 		return
 	}
 	base := platformURL(o.url)
@@ -439,7 +462,7 @@ func offerSubmit(o runOptions, files []string, stdout io.Writer) {
 		return
 	}
 	if !signedIn {
-		fmt.Fprintf(stdout, "\nTo submit these, run `isometron login`, then `isometron submit %s`.\n", o.out)
+		fmt.Fprintf(stdout, "\nTo submit these, run `isometron login%s`, then %s.\n", urlFlag(o.url), later)
 		return
 	}
 	if err := submit.CheckURL(base); err != nil {
@@ -451,18 +474,31 @@ func offerSubmit(o runOptions, files []string, stdout io.Writer) {
 		who = "as " + cred.Login
 	}
 	what := plural(len(files), "result")
-	switch {
-	case o.submit:
+	if o.submit {
 		fmt.Fprintf(stdout, "\nSubmitting %s to %s %s.\n", what, base, who)
-	case isInteractive() && !o.yes:
+	} else {
 		fmt.Fprintln(stdout)
 		if !prompt.Confirm(stdin, stdout, fmt.Sprintf("Submit %s to %s %s?", what, base, who), true, false, false) {
 			return
 		}
-	default:
-		return
 	}
 	if !submitFiles(files, base, cred, stdout) {
-		fmt.Fprintf(stdout, "Your results are saved in %s; send them again with `isometron submit %s`.\n", o.out, o.out)
+		fmt.Fprintf(stdout, "Your results are saved in %s; send them again with %s.\n", o.out, later)
 	}
+}
+
+// shellArg quotes a path for a suggested command only when it needs it.
+func shellArg(s string) string {
+	if s == "" || strings.ContainsAny(s, " \t'\"$`\\") {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+// urlFlag repeats a non-default --url in a suggested command.
+func urlFlag(u string) string {
+	if u == "" {
+		return ""
+	}
+	return " --url " + u
 }
