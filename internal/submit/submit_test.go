@@ -2,6 +2,7 @@ package submit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -151,5 +152,116 @@ func TestSendDoesNotFollowRedirects(t *testing.T) {
 	}
 	if n := leaked.Load(); n != 0 {
 		t.Errorf("the key reached the redirect target %d times", n)
+	}
+}
+
+// ---------- v0.3: the platform calls behind login, logout and whoami ----------
+
+// platform is a fake platform recording each request's method, path, headers and body.
+type platform struct {
+	t      *testing.T
+	reqs   []*http.Request
+	bodies []string
+	answer func(w http.ResponseWriter, r *http.Request)
+}
+
+func (p *platform) start() string {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		p.reqs = append(p.reqs, r)
+		p.bodies = append(p.bodies, string(b))
+		p.answer(w, r)
+	}))
+	p.t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func answerJSON(code int, body string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		io.WriteString(w, body)
+	}
+}
+
+func TestBearerWinsOverKey(t *testing.T) {
+	p := &platform{t: t, answer: answerJSON(201, `{"id":1,"status":"published","reasons":[],"errors":[],"run_id":3}`)}
+	c := Client{BaseURL: p.start(), Token: "iso_t", Key: "k"}
+	if _, err := c.Send(context.Background(), "a.json", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	r := p.reqs[0]
+	if r.Header.Get("Authorization") != "Bearer iso_t" || r.Header.Get("X-Admin-Key") != "" {
+		t.Errorf("headers: Authorization=%q X-Admin-Key=%q", r.Header.Get("Authorization"), r.Header.Get("X-Admin-Key"))
+	}
+}
+
+func TestErrCodeParsed(t *testing.T) {
+	p := &platform{t: t, answer: answerJSON(401, `{"detail":"That token expired after 90 days without use.","code":"token_expired"}`)}
+	_, err := Client{BaseURL: p.start(), Token: "iso_t"}.Me(context.Background())
+	var he *HTTPError
+	if !errors.As(err, &he) || he.Code != 401 || he.ErrCode != "token_expired" {
+		t.Errorf("err = %#v", err)
+	}
+}
+
+func TestCLIConfig(t *testing.T) {
+	p := &platform{t: t, answer: answerJSON(200, `{"github_client_id":"Ov23abc"}`)}
+	id, err := Client{BaseURL: p.start()}.CLIConfig(context.Background())
+	if err != nil || id != "Ov23abc" || p.reqs[0].URL.Path != "/auth/cli/config" || p.reqs[0].Method != "GET" {
+		t.Errorf("CLIConfig = %q %v (%s %s)", id, err, p.reqs[0].Method, p.reqs[0].URL.Path)
+	}
+}
+
+func TestExchangeGitHubSendsNameAndNeverFollowsRedirects(t *testing.T) {
+	p := &platform{t: t, answer: answerJSON(200, `{"token":"iso_new","login":"alice"}`)}
+	c := Client{BaseURL: p.start()}
+	tok, login, err := c.ExchangeGitHub(context.Background(), "gho_x", "isometron CLI on linux/arm64")
+	if err != nil || tok != "iso_new" || login != "alice" {
+		t.Fatalf("ExchangeGitHub = %q %q %v", tok, login, err)
+	}
+	var sent map[string]string
+	json.Unmarshal([]byte(p.bodies[0]), &sent)
+	if p.reqs[0].URL.Path != "/auth/cli" || sent["github_token"] != "gho_x" || sent["name"] != "isometron CLI on linux/arm64" {
+		t.Errorf("request %s %v", p.reqs[0].URL.Path, sent)
+	}
+
+	var leaked int
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { leaked++ }))
+	defer other.Close()
+	r := &platform{t: t, answer: func(w http.ResponseWriter, req *http.Request) {
+		http.Redirect(w, req, other.URL+"/auth/cli", http.StatusTemporaryRedirect)
+	}}
+	if _, _, err := (Client{BaseURL: r.start()}).ExchangeGitHub(context.Background(), "gho_x", "n"); err == nil {
+		t.Error("a redirect was followed")
+	}
+	if leaked != 0 {
+		t.Error("the GitHub token reached the redirect target")
+	}
+}
+
+func TestMe(t *testing.T) {
+	p := &platform{t: t, answer: answerJSON(200, `{"login":"alice","name":"Alice","avatar_url":null,"tier":"free","is_admin":false,"created_at":"2026-12-22T01:00:00Z"}`)}
+	me, err := Client{BaseURL: p.start(), Token: "iso_t"}.Me(context.Background())
+	if err != nil || me.Login != "alice" || me.Tier != "free" || me.IsAdmin {
+		t.Errorf("Me = %+v %v", me, err)
+	}
+	if p.reqs[0].Header.Get("Authorization") != "Bearer iso_t" {
+		t.Error("Me didn't send the token")
+	}
+}
+
+func TestRevokeToken(t *testing.T) {
+	p := &platform{t: t, answer: func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }}
+	if err := (Client{BaseURL: p.start(), Token: "iso_t"}).RevokeToken(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p.reqs[0].Method != "DELETE" || p.reqs[0].URL.Path != "/me/token" || p.reqs[0].Header.Get("Authorization") != "Bearer iso_t" {
+		t.Errorf("request %s %s", p.reqs[0].Method, p.reqs[0].URL.Path)
+	}
+	gone := &platform{t: t, answer: answerJSON(404, `{"detail":"Not Found"}`)}
+	var he *HTTPError
+	if err := (Client{BaseURL: gone.start(), Token: "iso_t"}).RevokeToken(context.Background()); !errors.As(err, &he) || he.Code != 404 {
+		t.Errorf("404: %v", err)
 	}
 }
