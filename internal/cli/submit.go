@@ -15,7 +15,21 @@ import (
 )
 
 // defaultAPIURL is the local platform; set ISOMETRON_API_URL for a hosted one.
-const defaultAPIURL = "http://127.0.0.1:8000"
+// localhost, not 127.0.0.1: platform v0.3's sign-in pages live on localhost.
+const defaultAPIURL = "http://localhost:8000"
+
+// platformURL is the platform address every command uses: the --url flag, else
+// ISOMETRON_API_URL, else the local default, without a trailing slash.
+func platformURL(flagValue string) string {
+	u := flagValue
+	if u == "" {
+		u = os.Getenv("ISOMETRON_API_URL")
+	}
+	if u == "" {
+		u = defaultAPIURL
+	}
+	return strings.TrimRight(u, "/")
+}
 
 // reasonText says why a file waits for review, in words.
 var reasonText = map[string]string{
@@ -27,7 +41,7 @@ var reasonText = map[string]string{
 func runSubmit(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	apiURL := fs.String("url", os.Getenv("ISOMETRON_API_URL"), "platform address (env ISOMETRON_API_URL; default "+defaultAPIURL+")")
+	apiURL := fs.String("url", "", "platform address (env ISOMETRON_API_URL; default "+defaultAPIURL+")")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: isometron submit [--url URL] FILE|FOLDER...")
 		fs.PrintDefaults()
@@ -48,10 +62,7 @@ func runSubmit(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	if *apiURL == "" {
-		*apiURL = defaultAPIURL
-	}
-	base := strings.TrimRight(*apiURL, "/")
+	base := platformURL(*apiURL)
 	if err := submit.CheckURL(base); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2

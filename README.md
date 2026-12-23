@@ -56,7 +56,7 @@ To use model files you already have, pass `--models-dir FOLDER` (or set `ISOMETR
 
 ```sh
 export ISOMETRON_ADMIN_KEY=…                  # the platform's admin key
-export ISOMETRON_API_URL=https://…            # the platform's address (default http://127.0.0.1:8000)
+export ISOMETRON_API_URL=https://…            # the platform's address (default http://localhost:8000)
 ./isometron submit isometron-results          # every .json file in the folder
 ./isometron submit isometron-results/20261218-231048_qwen3-4b.json
 ```

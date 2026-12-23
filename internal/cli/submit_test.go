@@ -187,3 +187,17 @@ func TestSubmitsAFolder(t *testing.T) {
 		t.Errorf("sent %q", got)
 	}
 }
+
+func TestDefaultPlatformIsLocalhost(t *testing.T) {
+	t.Setenv("ISOMETRON_API_URL", "")
+	if got := platformURL(""); got != "http://localhost:8000" {
+		t.Errorf("default = %q", got)
+	}
+	t.Setenv("ISOMETRON_API_URL", "https://api.example/")
+	if got := platformURL(""); got != "https://api.example" {
+		t.Errorf("env = %q", got)
+	}
+	if got := platformURL("http://127.0.0.1:9/"); got != "http://127.0.0.1:9" {
+		t.Errorf("flag = %q", got)
+	}
+}
