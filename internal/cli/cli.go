@@ -20,6 +20,9 @@ const usage = `usage: isometron <command> [flags]
 Commands:
   run       run the spec v0.1 benchmark
   submit    send result files to the Isometron platform
+  login     sign in to the platform with GitHub
+  logout    sign out (revokes this sign-in on the platform)
+  whoami    show who you're signed in as
   models    list the standard models
   version   print the CLI and spec versions
 `
@@ -40,6 +43,12 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return runRun(rest, stdout, stderr)
 	case "submit":
 		return runSubmit(rest, stdout, stderr)
+	case "login":
+		return runLogin(rest, stdout, stderr)
+	case "logout":
+		return runLogout(rest, stdout, stderr)
+	case "whoami":
+		return runWhoami(rest, stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

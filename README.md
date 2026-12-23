@@ -50,18 +50,30 @@ Before it starts, it checks for other model servers (llama-server, Ollama, LM St
 
 To use model files you already have, pass `--models-dir FOLDER` (or set `ISOMETRON_MODELS_DIR`). Each file is checked by SHA-256 before use (once; the result is remembered), a file that doesn't match is never used, and a folder that doesn't exist stops the run.
 
-## Submit results
+## Sign in
 
-`isometron submit` sends result files to the Isometron platform. Until contributor accounts exist, only the platform's maintainer can submit: it needs the platform's admin key.
+Sign in to the Isometron platform with your GitHub account, so results you submit are credited to you:
 
 ```sh
-export ISOMETRON_ADMIN_KEY=…                  # the platform's admin key
-export ISOMETRON_API_URL=https://…            # the platform's address (default http://localhost:8000)
+./isometron login           # prints a code; approve it at github.com/login/device
+./isometron whoami          # who you're signed in as
+./isometron logout          # revokes this sign-in on the platform and forgets it
+```
+
+`login` works over SSH too: it only prints a code and a link, which you can open on any device. The sign-in is kept in `~/.config/isometron/credentials.json` (readable only by you), one per platform address, and never printed. It stops working after 90 days unused; run `isometron login` again. Each sign-in shows on the platform's Tokens page as "isometron CLI on <os>/<arch>" (or `--name`), where you can revoke it. If the platform can't be reached, `logout` keeps the sign-in and says so; `logout --forget` removes it here without asking the platform.
+
+The platform address is `--url`, else `ISOMETRON_API_URL`, else `http://localhost:8000`. Sign-in details are only sent over `https://`, or over `http://` to this machine itself.
+
+## Submit results
+
+`isometron submit` sends result files to the Isometron platform, as you once you've signed in.
+
+```sh
 ./isometron submit isometron-results          # every .json file in the folder
 ./isometron submit isometron-results/20261218-231048_qwen3-4b.json
 ```
 
-Each file is published at once, waits for the maintainer's review (for example, new hardware), is reported as already on the platform, or is rejected with the reasons. Files are checked before sending (at most 5 MB, valid JSON), and sending a file twice is safe. The key is only sent over `https://`, or over `http://` to this machine itself. `--url` overrides `ISOMETRON_API_URL` for one command.
+Each file is published at once, waits for the maintainer's review (for example, new hardware), is reported as already on the platform, or is rejected with the reasons. Files are checked before sending (at most 5 MB, valid JSON), and sending a file twice is safe. For scripts and CI, `ISOMETRON_TOKEN` can hold a token instead of signing in; the platform's admin key (`ISOMETRON_ADMIN_KEY`) still works until platform v1.0.
 
 ## Run on a rented NVIDIA GPU
 
