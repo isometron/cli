@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"context"
+
+	"github.com/isometron/cli/internal/procs"
 	"os"
 	"testing"
 )
@@ -24,6 +27,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("ISOMETRON_TOKEN", "")
 	os.Setenv("ISOMETRON_ADMIN_KEY", "")
 	os.Setenv("ISOMETRON_API_URL", "")
+	// Never ask a real Ollama or LM Studio on the developer's machine; tests that
+	// care choose the answer.
+	servingCheck = func(context.Context, string) procs.State { return procs.Unknown }
 	// Run in a scratch folder, so anything a test writes to a relative path
 	// (run's default isometron-results/) never lands in the source tree.
 	pkg, _ := os.Getwd()

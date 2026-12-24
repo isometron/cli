@@ -33,11 +33,12 @@ func server(line string) string {
 	// absolute path that still has no argument (" -…" or " /…") before ".app/".
 	if strings.HasPrefix(line, "/") {
 		if i := strings.Index(line, ".app/"); i > 0 {
+			// The program path is one absolute path: only the bundle's own name
+			// may contain spaces (so "/bin/cat notes/Ollama.app/…" isn't Ollama).
 			prefix := line[:i]
-			if !strings.Contains(prefix, " -") && !strings.Contains(prefix, " /") {
-				if name, ok := appServers[filepath.Base(prefix)]; ok {
-					return name
-				}
+			name := filepath.Base(prefix)
+			if app, ok := appServers[name]; ok && !strings.Contains(prefix[:len(prefix)-len(name)], " ") {
+				return app
 			}
 		}
 	}
@@ -51,6 +52,8 @@ func server(line string) string {
 		return "llama-server"
 	case prog == "ollama" || prog == "Ollama":
 		return "Ollama"
+	case prog == "llmster": // LM Studio's headless server (Linux)
+		return "LM Studio"
 	case prog == "vllm":
 		if len(f) > 1 && f[1] == "serve" {
 			return "vLLM"
