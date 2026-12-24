@@ -2,7 +2,7 @@
 
 Comparable, version-pinned benchmarks for local LLMs.
 
-> **Status: early.** v0.3.0 is the current release; expect rough edges. It implements [spec v0.1](https://github.com/isometron/methodology/blob/main/spec-v0.1.md).
+> **Status: early.** v0.3.1 is the current release; expect rough edges. It implements [spec v0.1](https://github.com/isometron/methodology/blob/main/spec-v0.1.md).
 
 ## What it does
 
@@ -22,7 +22,7 @@ Download the archive for your machine from the [releases page](https://github.co
 
 ```sh
 # macOS (Apple Silicon); for Linux use linux_amd64 or linux_arm64
-VERSION=0.3.0
+VERSION=0.3.1
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_darwin_arm64.tar.gz
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
 shasum -a 256 --ignore-missing -c checksums.txt
@@ -46,7 +46,7 @@ You need llama.cpp's `llama-bench`, build b13041 ([releases](https://github.com/
 
 It picks the standard models that fit your machine, downloads them (checked by SHA-256), runs each at depths 0, 8K and 32K, and writes one JSON result file per model to `isometron-results/`. `./isometron run -h` lists the options. If you're signed in (see "Sign in"), it offers to submit the new results when it's done (default no); `--submit` submits them without asking, for scripts.
 
-Before it starts, it checks for other model servers (llama-server, Ollama, LM Studio, vLLM). A running server holds memory and competes for memory bandwidth, so the CLI warns and asks whether to continue; scripts and `--yes` continue, and the warning is repeated at the end of the run.
+Before it starts, it checks for other model servers (llama-server, Ollama, LM Studio, vLLM). A running server holds memory and competes for memory bandwidth, so the CLI warns and asks whether to continue; scripts and `--yes` continue, and the warning is repeated at the end of the run. For Ollama and LM Studio it first asks the app's local API whether a model is loaded: an app that's open with no model loaded is only mentioned in one line, and the run goes on.
 
 To use model files you already have, pass `--models-dir FOLDER` (or set `ISOMETRON_MODELS_DIR`). Each file is checked by SHA-256 before use (once; the result is remembered), a file that doesn't match is never used, and a folder that doesn't exist stops the run.
 
@@ -60,7 +60,7 @@ Sign in to the Isometron platform with your GitHub account, so results you submi
 ./isometron logout          # revokes this sign-in on the platform and forgets it
 ```
 
-`login` works over SSH too: it only prints a code and a link, which you can open on any device. The sign-in is kept in `~/.config/isometron/credentials.json` (readable only by you), one per platform address, and never printed. It stops working after 90 days unused; run `isometron login` again. Each sign-in shows on the platform's Tokens page as "isometron CLI on <os>/<arch>" (or `--name`), where you can revoke it. If the platform can't be reached, `logout` keeps the sign-in and says so; `logout --forget` removes it here without asking the platform.
+`login` works over SSH too: it only prints a code and a link, which you can open on any device. The sign-in is kept in `~/.config/isometron/credentials.json`, or `$XDG_CONFIG_HOME/isometron/credentials.json` when `XDG_CONFIG_HOME` is set (readable only by you), one per platform address, and never printed. It stops working after 90 days unused; run `isometron login` again. Each sign-in shows on the platform's Tokens page as "isometron CLI on <os>/<arch>" (or `--name`), where you can revoke it. If the platform can't be reached, `logout` keeps the sign-in and says so; `logout --forget` removes it here without asking the platform.
 
 The platform address is `--url`, else `ISOMETRON_API_URL`, else `http://localhost:8000`. Sign-in details are only sent over `https://`, or over `http://` to this machine itself.
 
@@ -80,7 +80,7 @@ Each file is published at once, waits for the maintainer's review (for example, 
 `scripts/rented-gpu.sh` sets up and runs everything on a rented Linux x86-64 GPU machine (RunPod, Vast.ai, or similar) whose NVIDIA driver supports CUDA 12.8 or newer. On the machine:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/isometron/cli/v0.3.0/scripts/rented-gpu.sh
+curl -fsSLO https://raw.githubusercontent.com/isometron/cli/v0.3.1/scripts/rented-gpu.sh
 chmod +x rented-gpu.sh
 tmux new -s bench          # so a dropped SSH connection doesn't stop the run
 ./rented-gpu.sh            # or: ./rented-gpu.sh --models qwen3-4b
@@ -93,7 +93,7 @@ It downloads llama.cpp's pinned CUDA build and the isometron release (checked ag
 Tested on a Raspberry Pi 5 (8 GB) with 64-bit Raspberry Pi OS (Debian 13). A 32-bit OS won't work. llama.cpp's Ubuntu arm64 build runs as is on Raspberry Pi OS, so there's nothing to compile:
 
 ```sh
-VERSION=0.3.0
+VERSION=0.3.1
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_linux_arm64.tar.gz
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
 sha256sum --ignore-missing -c checksums.txt

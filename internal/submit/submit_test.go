@@ -115,16 +115,26 @@ func TestExpandPaths(t *testing.T) {
 	write(t, dir, "host-20261209.txt", []byte("x"))
 	write(t, dir, "sub/c.json", []byte("{}"))
 	loose := write(t, t.TempDir(), "loose.json", []byte("{}"))
-	got, err := ExpandPaths([]string{dir, loose, "missing.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{a, b, loose, "missing.json"}; !slices.Equal(got, want) {
+	empty := t.TempDir()
+	got := ExpandPaths([]string{dir, empty, loose, "missing.json"})
+	// A folder without result files stays in the list, so CheckFile can say so
+	// on its own line while the other files are still sent (CLI #10).
+	if want := []string{a, b, empty, loose, "missing.json"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	empty := t.TempDir()
-	if _, err := ExpandPaths([]string{empty}); err == nil || err.Error() != "no .json files in "+empty {
+	if _, err := CheckFile(empty); err == nil || err.Error() != "no result files in this folder" {
 		t.Errorf("empty folder: %v", err)
+	}
+}
+
+func TestCheckURLRefusesQueryFragmentUser(t *testing.T) {
+	for _, bad := range []string{"https://host.example/?x=1", "https://host.example/#top", "https://user:pw@host.example", "http://me@localhost:8000"} {
+		if err := CheckURL(bad); err == nil || !strings.Contains(err.Error(), "Use just the platform's address") {
+			t.Errorf("CheckURL(%q) = %v, want the plain-address message", bad, err)
+		}
+	}
+	if err := CheckURL("https://host.example/api"); err != nil {
+		t.Errorf("a path is fine: %v", err)
 	}
 }
 

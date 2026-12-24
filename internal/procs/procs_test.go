@@ -52,3 +52,20 @@ func TestOtherServersIgnoresMentionsInArguments(t *testing.T) {
 		t.Errorf("false positives: %q", got)
 	}
 }
+
+func TestBundlePathInArgumentIsNotAServer(t *testing.T) {
+	for _, line := range []string{"/bin/cat notes/Ollama.app/readme", "/usr/bin/zip -r backup Ollama.app/Contents"} {
+		if got := OtherServers(line); len(got) != 0 {
+			t.Errorf("%q: got %q", line, got)
+		}
+	}
+	if got := OtherServers("/Applications/LM Studio.app/Contents/MacOS/LM Studio"); !slices.Equal(got, []string{"LM Studio"}) {
+		t.Errorf("the real bundle: %q", got)
+	}
+}
+
+func TestLlmsterIsLMStudio(t *testing.T) {
+	if got := OtherServers("/home/u/.lmstudio/llmster/llmster --port 1234"); !slices.Equal(got, []string{"LM Studio"}) {
+		t.Errorf("got %q", got)
+	}
+}
