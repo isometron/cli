@@ -140,9 +140,24 @@ var oomMarkers = []string{
 // harmless, since llama.cpp falls back and carries on.
 const oomTailLines = 40
 
+// fatalCudaOOM are CUDA's own allocation failures. They end the run, so they
+// count anywhere in the log: a debugger backtrace after them can push them far
+// beyond the last oomTailLines lines.
+var fatalCudaOOM = []string{
+	"cuda error: out of memory",
+	"cudamalloc failed: out of memory",
+}
+
 // IsOutOfMemory reports whether a failed run's log ends with an out-of-memory
-// error (Metal, CUDA, Vulkan or a failed allocation).
+// error (Metal, CUDA, Vulkan or a failed allocation), or contains one of
+// CUDA's fatal allocation failures anywhere.
 func IsOutOfMemory(stderr string) bool {
+	all := strings.ToLower(stderr)
+	for _, m := range fatalCudaOOM {
+		if strings.Contains(all, m) {
+			return true
+		}
+	}
 	s := strings.ToLower(tail(stderr, oomTailLines))
 	for _, m := range oomMarkers {
 		if strings.Contains(s, m) {
