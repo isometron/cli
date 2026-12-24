@@ -273,3 +273,47 @@ func TestScrubSudoUsersHome(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// A home folder is replaced only as a whole path segment (CLI #10).
+func TestScrubHomeIsWholeSegment(t *testing.T) {
+	sc := Scrubber{Homes: []string{"/home/pi"}}
+	for in, want := range map[string]string{
+		"/home/pilot/x":           "/home/pilot/x",
+		"/home/pi/x and /home/pi": "~/x and ~",
+		"(/home/pi) /home/pi:":    "(~) ~:",
+		"/home/pi.bak/y":          "/home/pi.bak/y",
+		"/home/pi-old /home/pi_2": "/home/pi-old /home/pi_2",
+	} {
+		if got := sc.Scrub(in); got != want {
+			t.Errorf("Scrub(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := Scrub("/Users/dylanx/a /Users/dylan/b", "/Users/dylan"); got != "/Users/dylanx/a ~/b" {
+		t.Errorf("Scrub = %q", got)
+	}
+}
+
+// Case doesn't hide a name: macOS disks ignore case, and over-scrubbing is harmless.
+func TestScrubIgnoresCase(t *testing.T) {
+	sc := Scrubber{Homes: []string{"/Users/Dylan"}, Users: []string{"Dylan"}}
+	in := "/users/dylan/m.gguf /Volumes/T7/dylan/llama /mnt/DYLAN/x"
+	want := "~/m.gguf /Volumes/T7/<user>/llama /mnt/<user>/x"
+	if got := sc.Scrub(in); got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// Generic names some machines use as logins are never replaced elsewhere (CLI #10).
+func TestGenericNamesAreNotUsers(t *testing.T) {
+	for _, u := range []string{"build", "models", "cuda", "nvidia", "ubuntu", "admin", "user", "runner", "ec2-user", "workspace"} {
+		sc := Scrubber{Users: []string{u}}
+		in := "/src/llama.cpp/" + u + "/bin"
+		if got := sc.Scrub(in); got != in {
+			t.Errorf("user %q: %q became %q", u, in, got)
+		}
+	}
+	// Their home folders are still scrubbed.
+	if got := (Scrubber{Homes: []string{"/home/ubuntu"}, Users: []string{"ubuntu"}}).Scrub("/home/ubuntu/m.gguf"); got != "~/m.gguf" {
+		t.Errorf("home not scrubbed: %q", got)
+	}
+}
