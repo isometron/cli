@@ -2,11 +2,15 @@ package cli
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,11 +81,7 @@ func runSubmit(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "Not signed in to %s. Run `isometron login`.\n", base)
 		return 2
 	}
-	files, err := submit.ExpandPaths(paths)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 2
-	}
+	files := submit.ExpandPaths(paths)
 	if !submitFiles(files, base, cred, stdout) {
 		return 1
 	}
@@ -204,7 +204,41 @@ func sendError(err error, base, source string) (msg string, stop bool) {
 	if errors.As(err, &ue) && ue.Timeout() {
 		return fmt.Sprintf("The platform at %s didn't answer in time.", base), true
 	}
-	return fmt.Sprintf("Can't reach the platform at %s. Is it running?", base), true
+	return transportError(err, base), true
+}
+
+// transportError explains a send that got no HTTP answer. Only a failure to
+// connect reads as "can't reach"; a certificate problem says so, and anything
+// else shows Go's own message (which never contains the token or key: they go
+// in headers, and Go doesn't echo header values in its errors).
+func transportError(err error, base string) string {
+	var certErr *tls.CertificateVerificationError
+	var unknownAuth x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.As(err, &certErr), errors.As(err, &unknownAuth), errors.As(err, &hostErr), errors.As(err, &invalid):
+		return fmt.Sprintf("Couldn't connect securely to %s: %s", base, certReason(err))
+	}
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	if errors.As(err, &opErr) || errors.As(err, &dnsErr) {
+		return fmt.Sprintf("Can't reach the platform at %s. Is it running?", base)
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Sprintf("Couldn't send to %s: %v", base, ue.Err)
+	}
+	return fmt.Sprintf("Couldn't send to %s: %v", base, err)
+}
+
+// certReason is the certificate part of a TLS error, without Go's prefixes.
+func certReason(err error) string {
+	msg := err.Error()
+	if i := strings.LastIndex(msg, "x509: "); i >= 0 {
+		return msg[i+len("x509: "):]
+	}
+	return msg
 }
 
 func outcomeLine(name string, o submit.Outcome) string {

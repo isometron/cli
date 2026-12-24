@@ -290,3 +290,43 @@ func TestSubmitEnvTokenRefusedSaysReplaceIt(t *testing.T) {
 		t.Errorf("output:\n%s", all)
 	}
 }
+
+func TestFolderWithoutResultsIsOneLine(t *testing.T) {
+	_, _, names := fakePlatform(t, map[string]string{
+		"a.json": `{"id":1,"status":"duplicate","reasons":[],"errors":[],"run_id":null}`,
+	})
+	empty := filepath.Join(t.TempDir(), "empty-folder")
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code := Main([]string{"submit", empty, resultFile(t, t.TempDir(), "a.json")}, &out, &errb)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (%s%s)", code, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), "empty-folder: not sent: no result files in this folder\n") {
+		t.Errorf("stdout = %q", out.String())
+	}
+	if got := strings.Join(*names, " "); got != "a.json" {
+		t.Errorf("sent %q, want the other file still sent", got)
+	}
+}
+
+// A certificate problem says so (not "can't reach"), and never shows the token.
+func TestTLSErrorIsShown(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ISOMETRON_TOKEN", "iso_secret_value")
+	var out, errb bytes.Buffer
+	code := Main([]string{"submit", "--url", srv.URL, resultFile(t, t.TempDir(), "a.json")}, &out, &errb)
+	all := out.String() + errb.String()
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(all, "Couldn't connect securely to "+srv.URL) || !strings.Contains(all, "certificate") {
+		t.Errorf("output = %q", all)
+	}
+	if strings.Contains(all, "iso_secret_value") {
+		t.Error("the token was printed")
+	}
+}

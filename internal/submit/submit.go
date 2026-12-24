@@ -217,7 +217,13 @@ func CheckFile(path string) ([]byte, error) {
 	case err != nil:
 		return nil, err
 	case st.IsDir():
+		if !hasResultFiles(path) {
+			return nil, errors.New("no result files in this folder")
+		}
 		return nil, errors.New("is a folder")
+	case !st.Mode().IsRegular():
+		// A pipe or device (/dev/zero) could block or never end.
+		return nil, errors.New("isn't a regular file")
 	case st.Size() > MaxBytes:
 		return nil, fmt.Errorf("%.1f MB is over the platform's 5 MB limit", float64(st.Size())/(1<<20))
 	}
@@ -232,30 +238,47 @@ func CheckFile(path string) ([]byte, error) {
 }
 
 // ExpandPaths replaces each folder with the .json files directly inside it,
-// in name order. Other paths pass through unchanged for CheckFile.
-func ExpandPaths(args []string) ([]string, error) {
+// in name order. Other paths pass through unchanged for CheckFile, and so does
+// a folder with no result files (or one that can't be read): CheckFile then
+// says why on that item's own line, and the other files are still sent.
+func ExpandPaths(args []string) []string {
 	var out []string
 	for _, a := range args {
-		st, err := os.Stat(a)
-		if err != nil || !st.IsDir() {
+		files := resultFiles(a)
+		if len(files) == 0 {
 			out = append(out, a)
 			continue
 		}
-		entries, err := os.ReadDir(a) // sorted by name
-		if err != nil {
-			return nil, err
-		}
-		n := len(out)
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-				out = append(out, filepath.Join(a, e.Name()))
-			}
-		}
-		if len(out) == n {
-			return nil, fmt.Errorf("no .json files in %s", a)
+		out = append(out, files...)
+	}
+	return out
+}
+
+// resultFiles lists the .json files directly inside dir, in name order; nil
+// when dir isn't a readable folder or has none.
+func resultFiles(dir string) []string {
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return nil
+	}
+	entries, err := os.ReadDir(dir) // sorted by name
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			out = append(out, filepath.Join(dir, e.Name()))
 		}
 	}
-	return out, nil
+	return out
+}
+
+func hasResultFiles(dir string) bool {
+	if _, err := os.ReadDir(dir); err != nil {
+		return true // unreadable: CheckFile's read reports the real reason
+	}
+	return len(resultFiles(dir)) > 0
 }
 
 // CheckURL accepts https:// addresses, and http:// only for this machine, so
@@ -264,6 +287,9 @@ func CheckURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
 		return fmt.Errorf("%s isn't a web address (use https://…)", raw)
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") {
+		return fmt.Errorf("Use just the platform's address, like https://isometron.example (not %s)", raw)
 	}
 	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
 		return fmt.Errorf("Use https:// so your sign-in isn't sent unencrypted (http:// is only allowed for this machine): %s", raw)
