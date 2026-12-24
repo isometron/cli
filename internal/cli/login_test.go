@@ -44,6 +44,7 @@ type fakeAuthPlatform struct {
 	meCode     int
 	meBody     string
 	configOff  bool
+	onExchange func() // runs while POST /auth/cli is being answered
 }
 
 func (p *fakeAuthPlatform) start(t *testing.T) string {
@@ -67,6 +68,9 @@ func (p *fakeAuthPlatform) start(t *testing.T) string {
 			var in map[string]string
 			json.Unmarshal(b, &in)
 			p.name = in["name"]
+			if p.onExchange != nil {
+				p.onExchange()
+			}
 			io.WriteString(w, `{"token":"iso_SECRETTOKEN","login":"alice"}`)
 		case "GET /me":
 			w.WriteHeader(p.meCode)
@@ -339,5 +343,46 @@ func TestStoppedLoginDoesNotSayUnreachable(t *testing.T) {
 	}
 	if got := reachError(errors.New("the platform's answer had no token"), "http://x"); !strings.Contains(got, "had no token") {
 		t.Errorf("reachError(other) = %q", got)
+	}
+}
+
+// Ctrl-C while the platform is issuing the token: the token is still saved, so
+// none is left on the platform that this machine doesn't know about (CLI #18).
+func TestCtrlCDuringExchangeStillSaves(t *testing.T) {
+	fakeGitHubDevice(t, map[string]any{"access_token": "gho_x"})
+	p := &fakeAuthPlatform{onExchange: func() { cancelLogin() }}
+	addr := p.start(t)
+	code, out := runCmd("login")
+	if code != 0 || !strings.Contains(out, "Finishing sign-in") || !strings.Contains(out, "Signed in to") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	c, ok, err := auth.Load(addr)
+	if err != nil || !ok || c.Token != "iso_SECRETTOKEN" {
+		t.Errorf("saved = %+v, %v, %v", c, ok, err)
+	}
+}
+
+const oldPlatformText = "doesn't support signing in from the CLI (it may be older than v0.3.1, or have sign-in switched off)"
+
+func TestWhoamiOldPlatform(t *testing.T) {
+	p := &fakeAuthPlatform{meCode: 404, meBody: `{"detail":"Not Found"}`}
+	addr := p.start(t)
+	saveLogin(t, addr)
+	code, out := runCmd("whoami")
+	if code != 1 || !strings.Contains(out, oldPlatformText) {
+		t.Errorf("exit %d: %s", code, out)
+	}
+}
+
+func TestLogoutOldPlatform(t *testing.T) {
+	p := &fakeAuthPlatform{revoke: 404, revokeBody: `{"detail":"Not Found"}`}
+	addr := p.start(t)
+	saveLogin(t, addr)
+	code, out := runCmd("logout")
+	if code != 1 || !strings.Contains(out, oldPlatformText) || !strings.Contains(out, "logout --forget") {
+		t.Errorf("exit %d: %s", code, out)
+	}
+	if _, ok, _ := auth.Load(addr); !ok {
+		t.Error("the sign-in was forgotten although the platform couldn't revoke it")
 	}
 }

@@ -60,7 +60,7 @@ Sign in to the Isometron platform with your GitHub account, so results you submi
 ./isometron logout          # revokes this sign-in on the platform and forgets it
 ```
 
-`login` works over SSH too: it only prints a code and a link, which you can open on any device. The sign-in is kept in `~/.config/isometron/credentials.json` (readable only by you), one per platform address, and never printed. It stops working after 90 days unused; run `isometron login` again. Each sign-in shows on the platform's Tokens page as "isometron CLI on <os>/<arch>" (or `--name`), where you can revoke it. If the platform can't be reached, `logout` keeps the sign-in and says so; `logout --forget` removes it here without asking the platform.
+`login` works over SSH too: it only prints a code and a link, which you can open on any device. The sign-in is kept in `~/.config/isometron/credentials.json`, or `$XDG_CONFIG_HOME/isometron/credentials.json` when `XDG_CONFIG_HOME` is set (readable only by you), one per platform address, and never printed. It stops working after 90 days unused; run `isometron login` again. Each sign-in shows on the platform's Tokens page as "isometron CLI on <os>/<arch>" (or `--name`), where you can revoke it. If the platform can't be reached, `logout` keeps the sign-in and says so; `logout --forget` removes it here without asking the platform.
 
 The platform address is `--url`, else `ISOMETRON_API_URL`, else `http://localhost:8000`. Sign-in details are only sent over `https://`, or over `http://` to this machine itself.
 
