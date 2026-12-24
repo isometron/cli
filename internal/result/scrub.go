@@ -9,14 +9,19 @@ import (
 	"strings"
 )
 
-// segmentEnd is what may follow a name for it to be a whole path segment: a
-// character that can't be part of a folder name, or the end of the text.
-const segmentEnd = `([^A-Za-z0-9._-]|$)`
+// After a home folder, only a letter or digit continues the name (/home/pi vs
+// /home/pilot); anything else, even ".", "-" or "_", still scrubs it, so the
+// home is never left in "/home/pi." or "/home/pi-old" (privacy first).
+const homeEnd = `([^A-Za-z0-9]|$)`
 
-// replaceSegment replaces every whole-segment occurrence of path in s (ignoring
-// case) with repl, keeping the character that follows it.
-func replaceSegment(s, path, repl string) string {
-	re := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(path) + segmentEnd)
+// A username elsewhere is replaced only as a whole folder name, so ordinary
+// names that merely contain it (/x/dylans, /x/my-dylan) are left alone.
+const userEnd = `([^A-Za-z0-9._-]|$)`
+
+// replaceSegment replaces every occurrence of path in s (ignoring case) that
+// is followed by end, with repl, keeping the character that follows it.
+func replaceSegment(s, path, end, repl string) string {
+	re := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(path) + end)
 	// Repeat, since a match consumes the "/" that may start the next one.
 	for {
 		next := re.ReplaceAllString(s, strings.ReplaceAll(repl, "$", "$$")+"${1}")
@@ -39,7 +44,7 @@ func Scrub(s, home string) string {
 	if home == "/" || home == "." {
 		return s
 	}
-	return replaceSegment(s, home, "~")
+	return replaceSegment(s, home, homeEnd, "~")
 }
 
 // Scrubber removes personal details from text written into a result file:
@@ -74,7 +79,7 @@ func (sc Scrubber) Scrub(s string) string {
 		if u == "" || isCommonFolderName(u) || strings.ContainsAny(u, "/\x00") {
 			continue
 		}
-		s = replaceSegment(s, "/"+u, "/<user>")
+		s = replaceSegment(s, "/"+u, userEnd, "/<user>")
 	}
 	return s
 }

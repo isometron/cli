@@ -46,7 +46,7 @@ You need llama.cpp's `llama-bench`, build b13041 ([releases](https://github.com/
 
 It picks the standard models that fit your machine, downloads them (checked by SHA-256), runs each at depths 0, 8K and 32K, and writes one JSON result file per model to `isometron-results/`. `./isometron run -h` lists the options. If you're signed in (see "Sign in"), it offers to submit the new results when it's done (default no); `--submit` submits them without asking, for scripts.
 
-Before it starts, it checks for other model servers (llama-server, Ollama, LM Studio, vLLM). A running server holds memory and competes for memory bandwidth, so the CLI warns and asks whether to continue; scripts and `--yes` continue, and the warning is repeated at the end of the run.
+Before it starts, it checks for other model servers (llama-server, Ollama, LM Studio, vLLM). A running server holds memory and competes for memory bandwidth, so the CLI warns and asks whether to continue; scripts and `--yes` continue, and the warning is repeated at the end of the run. For Ollama and LM Studio it first asks the app's local API whether a model is loaded: an app that's open with no model loaded is only mentioned in one line, and the run goes on.
 
 To use model files you already have, pass `--models-dir FOLDER` (or set `ISOMETRON_MODELS_DIR`). Each file is checked by SHA-256 before use (once; the result is remembered), a file that doesn't match is never used, and a folder that doesn't exist stops the run.
 

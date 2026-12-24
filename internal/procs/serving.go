@@ -34,9 +34,9 @@ var (
 	lmStudioBase = "http://127.0.0.1:1234"
 )
 
-// defaultOllamaBase is Ollama's address: OLLAMA_HOST when set (as Ollama reads
-// it: host, host:port or a URL; 0.0.0.0 means listening everywhere, so ask
-// 127.0.0.1), else 127.0.0.1:11434.
+// defaultOllamaBase is the local Ollama's address: OLLAMA_HOST when set and on
+// this machine (host, host:port or a URL; 0.0.0.0 means listening everywhere,
+// so ask 127.0.0.1), else 127.0.0.1:11434. Another machine is never asked.
 func defaultOllamaBase() string {
 	h := strings.TrimSpace(os.Getenv("OLLAMA_HOST"))
 	if h == "" {
@@ -50,8 +50,14 @@ func defaultOllamaBase() string {
 		return "http://127.0.0.1:11434"
 	}
 	host, port := u.Hostname(), u.Port()
-	if host == "0.0.0.0" || host == "::" {
+	ip := net.ParseIP(host)
+	switch {
+	case host == "0.0.0.0" || host == "::":
 		host = "127.0.0.1"
+	case host != "localhost" && (ip == nil || !ip.IsLoopback()):
+		// Another machine: never ask it. The local Ollama app doesn't read shell
+		// settings, so check the local default instead.
+		return "http://127.0.0.1:11434"
 	}
 	if port == "" {
 		port = "11434"

@@ -283,8 +283,11 @@ func TestScrubHomeIsWholeSegment(t *testing.T) {
 		"/home/pilot/x":           "/home/pilot/x",
 		"/home/pi/x and /home/pi": "~/x and ~",
 		"(/home/pi) /home/pi:":    "(~) ~:",
-		"/home/pi.bak/y":          "/home/pi.bak/y",
-		"/home/pi-old /home/pi_2": "/home/pi-old /home/pi_2",
+		// Only a letter or digit continues the name: anything else after the
+		// home still scrubs it, as before v0.3.1 (privacy first).
+		"/home/pi.bak/y":          "~.bak/y",
+		"/home/pi-old /home/pi_2": "~-old ~_2",
+		"open /home/pi.":          "open ~.",
 	} {
 		if got := sc.Scrub(in); got != want {
 			t.Errorf("Scrub(%q) = %q, want %q", in, got, want)
