@@ -135,7 +135,9 @@ func TestNoHostnameOrUser(t *testing.T) {
 	if h, err := os.Hostname(); err == nil {
 		identifying = append(identifying, h)
 	}
-	if u, err := user.Current(); err == nil {
+	// A generic login (runner on CI, ubuntu on cloud images) isn't personal and is
+	// deliberately left in other paths, so only a real name is searched for.
+	if u, err := user.Current(); err == nil && !isCommonFolderName(u.Username) {
 		identifying = append(identifying, u.Username)
 	}
 	for _, s := range identifying {
