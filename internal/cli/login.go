@@ -137,6 +137,7 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 	}
 
 	gh := newDevice()
+	gh.Unanswered = func() { fmt.Fprintln(stderr, "GitHub isn't answering; still waiting…") }
 	dc, err := gh.Start(ctx, clientID)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -165,7 +166,19 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout, "Finishing sign-in…")
 	finish, done := context.WithTimeout(context.Background(), 30*time.Second)
 	defer done()
+	// Ctrl-C now gets an answer (once) but doesn't stop the exchange.
+	exchanged, answered := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(answered)
+		select {
+		case <-ctx.Done():
+			fmt.Fprintln(stderr, "Still finishing sign-in (up to 30 s) so the token isn't left behind…")
+		case <-exchanged:
+		}
+	}()
 	token, login, err := platform.ExchangeGitHub(finish, githubToken, *name)
+	close(exchanged)
+	<-answered
 	if errors.As(err, &he) && he.ErrCode == "github_token_invalid" {
 		fmt.Fprintln(stderr, "The platform didn't accept the GitHub sign-in (it may be set up with a different GitHub app). Not signed in.")
 		return 1
