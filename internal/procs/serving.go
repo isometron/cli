@@ -106,17 +106,18 @@ func Serving(ctx context.Context, name string) State {
 	return IsServing
 }
 
+// localClient asks the apps' local APIs: one shared client so connections are
+// reused, never through a proxy (the addresses are on this machine), and never
+// waiting more than a second.
+var localClient = &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: time.Second}
+
 // getJSON fetches a small local JSON answer; false on any trouble.
 func getJSON(ctx context.Context, address string, out any) bool {
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return false
 	}
-	// Local addresses only: never through a proxy.
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
-	resp, err := client.Do(req)
+	resp, err := localClient.Do(req)
 	if err != nil {
 		return false
 	}
