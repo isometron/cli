@@ -69,3 +69,27 @@ func TestLlmsterIsLMStudio(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// An app installed in a folder whose name has a space is still found, while
+// a program that only names a bundle in its arguments still isn't.
+func TestBundleInFolderWithSpace(t *testing.T) {
+	for line, want := range map[string]string{
+		"/Users/x/My Apps/Ollama.app/Contents/Resources/ollama serve":           "Ollama",
+		"/Users/x/My Apps/Ollama.app/Contents/MacOS/Ollama":                     "Ollama",
+		"/Volumes/Work Disk/Apps/LM Studio.app/Contents/MacOS/LM Studio --type": "LM Studio",
+	} {
+		if got := OtherServers(line); !slices.Equal(got, []string{want}) {
+			t.Errorf("%q: got %q, want %s", line, got, want)
+		}
+	}
+	for _, line := range []string{
+		"/bin/cat notes/Ollama.app/readme",
+		"/bin/cat My Apps/Ollama.app/readme",
+		"/usr/bin/less /Users/x/My Apps/Ollama.app/Contents/Info.plist",
+		"/usr/bin/zip -r My Apps/Ollama.app/Contents/x",
+	} {
+		if got := OtherServers(line); len(got) != 0 {
+			t.Errorf("%q: got %q", line, got)
+		}
+	}
+}
