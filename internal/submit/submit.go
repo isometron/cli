@@ -217,7 +217,14 @@ func CheckFile(path string) ([]byte, error) {
 	case err != nil:
 		return nil, err
 	case st.IsDir():
-		if !hasResultFiles(path) {
+		if _, err := os.ReadDir(path); err != nil {
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err // the folder's name is already on the line
+			}
+			return nil, fmt.Errorf("can't read this folder: %w", err)
+		}
+		if len(resultFiles(path)) == 0 {
 			return nil, errors.New("no result files in this folder")
 		}
 		return nil, errors.New("is a folder")
@@ -272,13 +279,6 @@ func resultFiles(dir string) []string {
 		}
 	}
 	return out
-}
-
-func hasResultFiles(dir string) bool {
-	if _, err := os.ReadDir(dir); err != nil {
-		return true // unreadable: CheckFile's read reports the real reason
-	}
-	return len(resultFiles(dir)) > 0
 }
 
 // CheckURL accepts https:// addresses, and http:// only for this machine, so
