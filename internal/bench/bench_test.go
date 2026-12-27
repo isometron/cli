@@ -360,3 +360,25 @@ func TestCancelStopsLaterDepths(t *testing.T) {
 		t.Errorf("llama-bench started %d times, want 1 (no depth after cancel)", n)
 	}
 }
+
+// A CUDA out-of-memory abort followed by a long debugger backtrace is still
+// "did not fit": CUDA's own fatal allocation messages count anywhere in the log
+// (CLI #10). Generic allocation warnings still only count near the end.
+func TestCudaOOMWithLongBacktraceIsDidNotFit(t *testing.T) {
+	var bt strings.Builder
+	for i := 0; i < 80; i++ {
+		fmt.Fprintf(&bt, "#%d  0x00007f%08x in ggml_abort () from /opt/llama/libggml-base.so\n", i, i)
+	}
+	for _, msg := range []string{
+		"CUDA error: out of memory\n  current device: 0, in function ggml_cuda_pool_malloc at ggml-cuda.cu:512\n",
+		"ggml_backend_cuda_buffer_type_alloc_buffer: allocating 9000.00 MiB on device 0: cudaMalloc failed: out of memory\n",
+	} {
+		if !IsOutOfMemory("llama_model_loader: loaded\n" + msg + bt.String()) {
+			t.Errorf("%q followed by a long backtrace not detected as OOM", strings.SplitN(msg, "\n", 2)[0])
+		}
+	}
+	early := "ggml_backend: failed to allocate pinned buffer, falling back to pageable memory\n"
+	if IsOutOfMemory(early + bt.String() + "CUDA error: an illegal memory access was encountered\n") {
+		t.Error("a generic early warning still turns a crash into out of memory")
+	}
+}

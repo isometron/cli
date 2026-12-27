@@ -18,6 +18,13 @@ var ErrDenied = errors.New("sign-in was declined on GitHub")
 // ErrExpired: the code expired before anyone approved it.
 var ErrExpired = errors.New("the sign-in code expired before it was approved")
 
+// transient is trouble worth waiting out: the network, GitHub's own errors, or
+// its rate limit.
+type transient struct{ err error }
+
+func (t transient) Error() string { return t.err.Error() }
+func (t transient) Unwrap() error { return t.err }
+
 // DeviceCode is GitHub's answer to starting a device-flow sign-in.
 type DeviceCode struct {
 	DeviceCode      string `json:"device_code"`
@@ -57,15 +64,15 @@ func (d Device) post(ctx context.Context, path string, form url.Values, out any)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("couldn't reach GitHub: %w", err)
+		return transient{fmt.Errorf("couldn't reach GitHub: %w", err)}
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
-		return err
+		return transient{fmt.Errorf("couldn't read GitHub's answer: %w", err)}
 	}
-	if resp.StatusCode >= 500 {
-		return fmt.Errorf("GitHub answered HTTP %d; try again in a minute", resp.StatusCode)
+	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+		return transient{fmt.Errorf("GitHub answered HTTP %d; try again in a minute", resp.StatusCode)}
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return fmt.Errorf("GitHub's answer wasn't JSON (HTTP %d)", resp.StatusCode)
@@ -99,13 +106,15 @@ func (d Device) Start(ctx context.Context, clientID string) (DeviceCode, error) 
 }
 
 // Poll waits for the person to approve the code, checking back at GitHub's
-// interval (5 s longer after each "slow_down"), and returns GitHub's access
+// interval (5 s longer after each "slow_down", and after every third network
+// error, GitHub 5xx or 429 in a row, which are waited out), and returns GitHub's access
 // token. It ends with ErrDenied, ErrExpired, the context's error, or GitHub's
 // own description of anything else. The token is only returned, never kept.
 func (d Device) Poll(ctx context.Context, clientID string, dc DeviceCode) (string, error) {
 	interval := time.Duration(max(dc.Interval, 1)) * time.Second
 	limit := time.Duration(dc.ExpiresIn) * time.Second
 	form := url.Values{"client_id": {clientID}, "device_code": {dc.DeviceCode}, "grant_type": {grantType}}
+	failures := 0
 	for waited := time.Duration(0); limit <= 0 || waited < limit; {
 		if err := d.sleep(ctx, interval); err != nil {
 			return "", err
@@ -121,8 +130,18 @@ func (d Device) Poll(ctx context.Context, clientID string, dc DeviceCode) (strin
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			return "", err
+			var tr transient
+			if !errors.As(err, &tr) {
+				return "", err
+			}
+			// Keep waiting until the code expires; back off after every third
+			// failure in a row so a struggling GitHub isn't hammered.
+			if failures++; failures%3 == 0 {
+				interval += 5 * time.Second
+			}
+			continue
 		}
+		failures = 0
 		switch a.Error {
 		case "":
 			if a.AccessToken == "" {

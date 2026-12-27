@@ -9,8 +9,33 @@ import (
 	"strings"
 )
 
-// Scrub replaces every occurrence of the home directory in s with "~".
-// An empty home or "/" leaves s unchanged (replacing "/" would mangle every path).
+// After a home folder, only a letter or digit continues the name (/home/pi vs
+// /home/pilot); anything else, even ".", "-" or "_", still scrubs it, so the
+// home is never left in "/home/pi." or "/home/pi-old" (privacy first).
+const homeEnd = `([^A-Za-z0-9]|$)`
+
+// A username elsewhere is replaced only as a whole folder name, so ordinary
+// names that merely contain it (/x/dylans, /x/my-dylan) are left alone.
+const userEnd = `([^A-Za-z0-9._-]|$)`
+
+// replaceSegment replaces every occurrence of path in s (ignoring case) that
+// is followed by end, with repl, keeping the character that follows it.
+func replaceSegment(s, path, end, repl string) string {
+	re := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(path) + end)
+	// Repeat, since a match consumes the "/" that may start the next one.
+	for {
+		next := re.ReplaceAllString(s, strings.ReplaceAll(repl, "$", "$$")+"${1}")
+		if next == s {
+			return s
+		}
+		s = next
+	}
+}
+
+// Scrub replaces the home directory in s with "~" wherever it is a whole path
+// segment, ignoring case: /home/pi/x becomes ~/x, but /home/pilot stays as it
+// is. An empty home or "/" leaves s unchanged (replacing "/" would mangle every
+// path).
 func Scrub(s, home string) string {
 	if home == "" {
 		return s
@@ -19,12 +44,13 @@ func Scrub(s, home string) string {
 	if home == "/" || home == "." {
 		return s
 	}
-	return strings.ReplaceAll(s, home, "~")
+	return replaceSegment(s, home, homeEnd, "~")
 }
 
 // Scrubber removes personal details from text written into a result file:
 // each home folder becomes "~", then each username that is a whole path
-// segment elsewhere (/mnt/<name>/…, /media/<name>) becomes "<user>".
+// segment elsewhere (/mnt/<name>/…, /media/<name>) becomes "<user>". Matching
+// ignores case: macOS disks do, and scrubbing a little too much is harmless.
 type Scrubber struct {
 	Homes []string
 	Users []string
@@ -36,6 +62,9 @@ var commonFolderNames = []string{
 	"bin", "boot", "dev", "etc", "home", "lib", "lib64", "local", "media", "mnt", "opt",
 	"proc", "root", "run", "sbin", "share", "snap", "src", "srv", "sys", "tmp", "usr", "var",
 	"Applications", "Library", "System", "Users", "Volumes",
+	// Generic logins on build machines and cloud images: their names also appear
+	// in ordinary paths (llama.cpp/build/bin), and aren't personal.
+	"build", "models", "cuda", "nvidia", "ubuntu", "admin", "user", "runner", "ec2-user", "workspace",
 }
 
 // Scrub applies the scrubber to s.
@@ -47,18 +76,10 @@ func (sc Scrubber) Scrub(s string) string {
 		s = Scrub(s, h)
 	}
 	for _, u := range sc.Users {
-		if u == "" || slices.Contains(commonFolderNames, u) || strings.ContainsAny(u, "/\x00") {
+		if u == "" || isCommonFolderName(u) || strings.ContainsAny(u, "/\x00") {
 			continue
 		}
-		re := regexp.MustCompile(`/` + regexp.QuoteMeta(u) + `([^A-Za-z0-9._-]|$)`)
-		// Repeat, since a match consumes the "/" that starts the next segment.
-		for {
-			next := re.ReplaceAllString(s, "/<user>$1")
-			if next == s {
-				break
-			}
-			s = next
-		}
+		s = replaceSegment(s, "/"+u, userEnd, "/<user>")
 	}
 	return s
 }
@@ -84,4 +105,8 @@ func CurrentScrubber() Scrubber {
 		}
 	}
 	return sc
+}
+
+func isCommonFolderName(name string) bool {
+	return slices.ContainsFunc(commonFolderNames, func(c string) bool { return strings.EqualFold(c, name) })
 }

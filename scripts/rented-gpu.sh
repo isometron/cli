@@ -54,14 +54,19 @@ unpack_llama() {
 		rm -rf "$stage"
 		return 1
 	}
-	install_llama_from "$stage/llama-$LLAMA_TAG"
-	rm -rf "$stage"
+	# Each step says when it fails: under `unpack_llama … || die`, bash turns
+	# set -e off inside the function, so a failed mv would otherwise pass.
+	install_llama_from "$stage/llama-$LLAMA_TAG" || {
+		rm -rf "$stage"
+		return 1
+	}
+	rm -rf "$stage" || return 1
 }
 
 # install_llama_from moves a complete llama.cpp folder into place.
 install_llama_from() {
-	rm -rf "$LLAMA_DIR"
-	mv "$1" "$LLAMA_DIR"
+	rm -rf "$LLAMA_DIR" || return 1
+	mv "$1" "$LLAMA_DIR" || return 1
 }
 
 # Tests load the functions above without running anything.
@@ -70,7 +75,7 @@ if [ -n "${ISOMETRON_SOURCE_ONLY:-}" ]; then
 	return 0 2>/dev/null || exit 0
 fi
 
-ISOMETRON_VERSION="v0.3.0"
+ISOMETRON_VERSION="v0.3.1"
 MODELS=""
 
 usage() {

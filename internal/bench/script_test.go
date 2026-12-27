@@ -84,3 +84,33 @@ func TestUnpackLlamaIsAllOrNothing(t *testing.T) {
 		t.Errorf("staging folder left behind (err %v)", err)
 	}
 }
+
+// A failed final move (here: no permission to write $LLAMA_DIR's folder) must
+// fail the unpack, even when it's called as `unpack_llama … || die`, where bash
+// turns set -e off inside the function (CLI #10).
+func TestUnpackFailsWhenMoveFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	work := t.TempDir()
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "llama-b1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(src, "llama-b1", "llama-bench"), []byte("#!/bin/sh\n"), 0o755)
+	os.MkdirAll(filepath.Join(src, "cudart", "x"), 0o755)
+	os.WriteFile(filepath.Join(src, "cudart", "x", "libcudart.so.12"), []byte("lib"), 0o644)
+	tarball, cudart := filepath.Join(work, "llama.tar.gz"), filepath.Join(work, "cudart.tar.gz")
+	exec.Command("tar", "czf", tarball, "-C", src, "llama-b1").Run()
+	exec.Command("tar", "czf", cudart, "-C", filepath.Join(src, "cudart"), "x").Run()
+	locked := filepath.Join(work, "locked")
+	if err := os.Mkdir(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	env := []string{"WORK=" + work, "LLAMA_TAG=b1", "LLAMA_DIR=" + filepath.Join(locked, "llama-b1")}
+	out, err := sourceScript(t, `unpack_llama "`+tarball+`" "`+cudart+`" || exit 3`, "", env...)
+	if err == nil {
+		t.Fatalf("unpack reported success although the move failed:\n%s", out)
+	}
+}

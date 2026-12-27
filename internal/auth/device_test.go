@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -42,7 +43,15 @@ func (f *fakeGitHub) server(t *testing.T) *httptest.Server {
 			f.pollForms = append(f.pollForms, r.PostForm)
 			a := f.polls[min(f.n, len(f.polls)-1)]
 			f.n++
-			json.NewEncoder(w).Encode(a)
+			switch {
+			case a["_status"] != nil: // an HTTP error from GitHub
+				w.WriteHeader(a["_status"].(int))
+			case a["_drop"] != nil: // the connection drops mid-answer
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				conn.Close()
+			default:
+				json.NewEncoder(w).Encode(a)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -140,5 +149,34 @@ func TestPollStopsOnCancel(t *testing.T) {
 	d := Device{BaseURL: f.server(t).URL, Sleep: func(time.Duration) { cancel() }}
 	if _, err := d.Poll(ctx, "c", DeviceCode{DeviceCode: "d", Interval: 5, ExpiresIn: 900}); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
+	}
+}
+
+// One blip, a GitHub 5xx or a rate limit doesn't end the wait (CLI #18).
+func TestPollRetriesTransientErrors(t *testing.T) {
+	f := &fakeGitHub{polls: []map[string]any{
+		pending, {"_status": 502}, {"_drop": true}, {"_status": 429}, pending, {"access_token": "gho_ok"},
+	}}
+	d, sleeps := device(t, f)
+	tok, err := d.Poll(context.Background(), "c", DeviceCode{DeviceCode: "d", Interval: 5, ExpiresIn: 900})
+	if err != nil || tok != "gho_ok" {
+		t.Fatalf("Poll = %q, %v", tok, err)
+	}
+	// Three errors in a row: the wait after the third grows by 5 s.
+	want := []time.Duration{5, 5, 5, 5, 10, 10}
+	for i := range want {
+		want[i] *= time.Second
+	}
+	if !slices.Equal(*sleeps, want) {
+		t.Errorf("sleeps = %v, want %v", *sleeps, want)
+	}
+}
+
+func TestPollGivesUpAtExpiryThroughErrors(t *testing.T) {
+	f := &fakeGitHub{polls: []map[string]any{{"_status": 503}}}
+	d, _ := device(t, f)
+	_, err := d.Poll(context.Background(), "c", DeviceCode{DeviceCode: "d", Interval: 5, ExpiresIn: 30})
+	if !errors.Is(err, ErrExpired) {
+		t.Errorf("err = %v, want ErrExpired", err)
 	}
 }

@@ -94,6 +94,11 @@ func authFlags(fs *flag.FlagSet, args []string, stderr io.Writer) (base string, 
 	return base, 0, true
 }
 
+// oldPlatform explains a 404 from the sign-in endpoints.
+func oldPlatform(base string) string {
+	return fmt.Sprintf("The platform at %s doesn't support signing in from the CLI (it may be older than v0.3.1, or have sign-in switched off).", base)
+}
+
 func runLogin(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -123,7 +128,7 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 	clientID, err := platform.CLIConfig(ctx)
 	var he *submit.HTTPError
 	if errors.As(err, &he) && he.Code == http.StatusNotFound {
-		fmt.Fprintf(stderr, "The platform at %s doesn't support signing in from the CLI (it may be older than v0.3.1, or have sign-in switched off).\n", base)
+		fmt.Fprintln(stderr, oldPlatform(base))
 		return 1
 	}
 	if err != nil {
@@ -155,7 +160,12 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	token, login, err := platform.ExchangeGitHub(ctx, githubToken, *name)
+	// From here the platform issues a token. Finish even if Ctrl-C comes now, so
+	// a token is never left on the platform that this machine didn't save.
+	fmt.Fprintln(stdout, "Finishing sign-in…")
+	finish, done := context.WithTimeout(context.Background(), 30*time.Second)
+	defer done()
+	token, login, err := platform.ExchangeGitHub(finish, githubToken, *name)
 	if errors.As(err, &he) && he.ErrCode == "github_token_invalid" {
 		fmt.Fprintln(stderr, "The platform didn't accept the GitHub sign-in (it may be set up with a different GitHub app). Not signed in.")
 		return 1
@@ -202,6 +212,12 @@ func runLogout(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	err = submit.Client{BaseURL: base, Token: c.Token}.RevokeToken(context.Background())
+	var he *submit.HTTPError
+	if errors.As(err, &he) && he.Code == http.StatusNotFound {
+		fmt.Fprintln(stderr, oldPlatform(base))
+		fmt.Fprintln(stderr, "The sign-in is still saved here. Revoke it on your Tokens page, then run `isometron logout --forget`.")
+		return 1
+	}
 	if err != nil && !deadToken(err) {
 		fmt.Fprintf(stderr, "Couldn't revoke the sign-in: %s\n", reachError(err, base))
 		fmt.Fprintln(stderr, "It's still saved here and may still work. Try again, or revoke it on your Tokens page and then run `isometron logout --forget`.")
@@ -239,6 +255,10 @@ func runWhoami(args []string, stdout, stderr io.Writer) int {
 	var he *submit.HTTPError
 	if errors.As(err, &he) && he.Code == http.StatusUnauthorized {
 		fmt.Fprintf(stderr, "%s Run `isometron login`.\n", refusal(he.ErrCode))
+		return 1
+	}
+	if errors.As(err, &he) && he.Code == http.StatusNotFound {
+		fmt.Fprintln(stderr, oldPlatform(base))
 		return 1
 	}
 	if err != nil {

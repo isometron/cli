@@ -30,6 +30,10 @@ import (
 	"github.com/isometron/cli/internal/version"
 )
 
+// servingCheck asks a found Ollama or LM Studio whether a model is loaded; a
+// variable so tests never reach a real one.
+var servingCheck = procs.Serving
+
 // stdin, isInteractive and listProcesses are variables so tests can replace them.
 var (
 	stdin         io.Reader = os.Stdin
@@ -294,16 +298,32 @@ func acceptOtherServers(o runOptions, stdout, stderr io.Writer) ([]string, bool)
 	if err != nil {
 		return nil, true
 	}
-	servers := procs.OtherServers(ps)
+	var servers []string
+	lmStudioUnknown := false
+	for _, name := range procs.OtherServers(ps) {
+		switch servingCheck(context.Background(), name) {
+		case procs.NotServing:
+			// Open with nothing loaded: say we saw it, but it doesn't affect results.
+			fmt.Fprintf(stdout, "%s is running with no model loaded, so it won't affect the results.\n", name)
+			continue
+		case procs.Unknown:
+			lmStudioUnknown = lmStudioUnknown || name == "LM Studio"
+		}
+		servers = append(servers, name)
+	}
 	if len(servers) == 0 {
 		return nil, true
 	}
 	names := procs.JoinNames(servers)
-	fmt.Fprint(stdout, box(
-		"WARNING: another model server is running: "+names,
+	lines := []string{
+		"WARNING: another model server is running: " + names,
 		"It holds memory and competes for memory bandwidth, which can slow",
 		"the benchmark or make larger depths not fit. Quit it for a fair result.",
-	))
+	}
+	if lmStudioUnknown {
+		lines = append(lines, "(LM Studio is open; if a model is loaded it uses memory)")
+	}
+	fmt.Fprint(stdout, box(lines...))
 	if !isInteractive() || o.yes {
 		fmt.Fprintf(stdout, "Continuing with %s running.\n", names)
 		return servers, true

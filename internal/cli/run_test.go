@@ -2,8 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"github.com/isometron/cli/internal/procs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -370,5 +372,62 @@ func TestRunSubmitChecksTheAddressUpFront(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "Machine:") {
 		t.Error("the run started before the address was checked")
+	}
+}
+
+func withServing(t *testing.T, states map[string]procs.State) {
+	t.Helper()
+	old := servingCheck
+	servingCheck = func(_ context.Context, name string) procs.State {
+		if s, ok := states[name]; ok {
+			return s
+		}
+		return procs.Unknown
+	}
+	t.Cleanup(func() { servingCheck = old })
+}
+
+// An open app with nothing loaded is mentioned, but doesn't stop or warn (maintainer, 2026-12-23).
+func TestIdleOllamaIsLoggedNotWarned(t *testing.T) {
+	noNetwork(t)
+	withProcesses(t, "/Applications/Ollama.app/Contents/Resources/ollama serve", nil)
+	withServing(t, map[string]procs.State{"Ollama": procs.NotServing})
+	isInteractive = func() bool { return true }
+	defer func() { isInteractive = func() bool { return false } }()
+	stdin = strings.NewReader("") // a prompt would read EOF and stop the run
+	var out, errb bytes.Buffer
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	all := out.String() + errb.String()
+	if !strings.Contains(all, "Ollama is running with no model loaded, so it won't affect the results.") {
+		t.Errorf("no note:\n%s", all)
+	}
+	if strings.Contains(all, "WARNING") || strings.Contains(all, "Continue anyway") || strings.Contains(all, "another model server was running") {
+		t.Errorf("warned about an idle app:\n%s", all)
+	}
+	// The run goes on (to the download, which fails here: tests have no network).
+	if !strings.Contains(all, "downloading") {
+		t.Errorf("the run should go on:\n%s", all)
+	}
+}
+
+func TestLoadedOllamaStillWarns(t *testing.T) {
+	noNetwork(t)
+	withProcesses(t, "/usr/local/bin/ollama serve", nil)
+	withServing(t, map[string]procs.State{"Ollama": procs.IsServing})
+	var out, errb bytes.Buffer
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	if !strings.Contains(out.String(), "WARNING: another model server is running: Ollama") {
+		t.Errorf("no warning:\n%s", out.String())
+	}
+}
+
+func TestUnknownLMStudioWarnsWithNote(t *testing.T) {
+	noNetwork(t)
+	withProcesses(t, "/Applications/LM Studio.app/Contents/MacOS/LM Studio", nil)
+	withServing(t, map[string]procs.State{"LM Studio": procs.Unknown})
+	var out, errb bytes.Buffer
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	if !strings.Contains(out.String(), "(LM Studio is open; if a model is loaded it uses memory)") {
+		t.Errorf("no LM Studio note:\n%s", out.String())
 	}
 }
