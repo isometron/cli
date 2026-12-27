@@ -208,7 +208,8 @@ func sendError(err error, base, source string) (msg string, stop bool) {
 }
 
 // transportError explains a send that got no HTTP answer. Only a failure to
-// connect reads as "can't reach"; a certificate problem says so, and anything
+// connect (dial, proxy or DNS) reads as "can't reach"; a connection that breaks
+// once made says it was lost; a certificate problem says so, and anything
 // else shows Go's own message (which never contains the token or key: they go
 // in headers, and Go doesn't echo header values in its errors).
 func transportError(err error, base string) string {
@@ -220,16 +221,24 @@ func transportError(err error, base string) string {
 	case errors.As(err, &certErr), errors.As(err, &unknownAuth), errors.As(err, &hostErr), errors.As(err, &invalid):
 		return fmt.Sprintf("Couldn't connect securely to %s: %s", base, certReason(err))
 	}
-	var opErr *net.OpError
-	var dnsErr *net.DNSError
-	if errors.As(err, &opErr) || errors.As(err, &dnsErr) {
-		return fmt.Sprintf("Can't reach the platform at %s. Is it running?", base)
-	}
+	// Go's own message, without the "Post <url>:" that url.Error adds.
+	reason := err
 	var ue *url.Error
 	if errors.As(err, &ue) {
-		return fmt.Sprintf("Couldn't send to %s: %v", base, ue.Err)
+		reason = ue.Err
 	}
-	return fmt.Sprintf("Couldn't send to %s: %v", base, err)
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	switch {
+	case errors.As(err, &dnsErr), errors.As(err, &opErr) && (opErr.Op == "dial" || opErr.Op == "proxyconnect"):
+		return fmt.Sprintf("Can't reach the platform at %s. Is it running?", base)
+	case opErr != nil:
+		// Connected, then the connection broke (e.g. reset mid-upload).
+		return fmt.Sprintf("The connection to %s was lost while sending: %v", base, opErr.Err)
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return fmt.Sprintf("The connection to %s was lost while sending: %v", base, reason)
+	}
+	return fmt.Sprintf("Couldn't send to %s: %v", base, reason)
 }
 
 // certReason is the certificate part of a TLS error, without Go's prefixes.

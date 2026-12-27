@@ -35,14 +35,21 @@ var (
 )
 
 // defaultOllamaBase is the local Ollama's address: OLLAMA_HOST when set and on
-// this machine (host, host:port or a URL; 0.0.0.0 means listening everywhere,
-// so ask 127.0.0.1), else 127.0.0.1:11434. Another machine is never asked.
+// this machine (host, host:port, :port, a bare IPv6 address or a URL; 0.0.0.0
+// or :: means listening everywhere, so ask 127.0.0.1), else 127.0.0.1:11434.
+// Another machine is never asked.
 func defaultOllamaBase() string {
 	h := strings.TrimSpace(os.Getenv("OLLAMA_HOST"))
 	if h == "" {
 		return "http://127.0.0.1:11434"
 	}
 	if !strings.Contains(h, "://") {
+		switch ip := net.ParseIP(h); {
+		case ip != nil && strings.Contains(h, ":"):
+			h = "[" + h + "]" // a bare IPv6 address, like "::1"
+		case strings.HasPrefix(h, ":"):
+			h = "127.0.0.1" + h // port only, as Ollama reads it
+		}
 		h = "http://" + h
 	}
 	u, err := url.Parse(h)
@@ -99,17 +106,18 @@ func Serving(ctx context.Context, name string) State {
 	return IsServing
 }
 
+// localClient asks the apps' local APIs: one shared client so connections are
+// reused, never through a proxy (the addresses are on this machine), and never
+// waiting more than a second.
+var localClient = &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: time.Second}
+
 // getJSON fetches a small local JSON answer; false on any trouble.
 func getJSON(ctx context.Context, address string, out any) bool {
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return false
 	}
-	// Local addresses only: never through a proxy.
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
-	resp, err := client.Do(req)
+	resp, err := localClient.Do(req)
 	if err != nil {
 		return false
 	}

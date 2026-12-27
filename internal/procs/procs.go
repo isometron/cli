@@ -28,18 +28,13 @@ func OtherServers(psArgs string) []string {
 var appServers = map[string]string{"Ollama": "Ollama", "LM Studio": "LM Studio"}
 
 func server(line string) string {
-	// An app bundle's path can contain spaces ("LM Studio.app"), so look for
-	// the bundle before splitting into arguments. The program path is an
-	// absolute path that still has no argument (" -…" or " /…") before ".app/".
-	if strings.HasPrefix(line, "/") {
-		if i := strings.Index(line, ".app/"); i > 0 {
-			// The program path is one absolute path: only the bundle's own name
-			// may contain spaces (so "/bin/cat notes/Ollama.app/…" isn't Ollama).
-			prefix := line[:i]
-			name := filepath.Base(prefix)
-			if app, ok := appServers[name]; ok && !strings.Contains(prefix[:len(prefix)-len(name)], " ") {
-				return app
-			}
+	// An app bundle's path can contain spaces ("LM Studio.app", "My Apps"), so
+	// look for the bundle before splitting into arguments.
+	if i := strings.Index(line, ".app/"); i > 0 {
+		prefix := line[:i]
+		name := filepath.Base(prefix)
+		if app, ok := appServers[name]; ok && bundleProgram(prefix[:len(prefix)-len(name)], line[i+len(".app/"):]) {
+			return app
 		}
 	}
 
@@ -79,6 +74,20 @@ func server(line string) string {
 		}
 	}
 	return ""
+}
+
+// bundleProgram reports whether a command line runs a program from inside an
+// app bundle, given the folder holding the bundle and the text after
+// "<name>.app/". The folder must be an absolute path with no argument in it
+// (" -…" or " /…"). A space elsewhere in the folder is either part of its
+// name ("/Users/x/My Apps/") or separates a program from a relative path
+// argument ("/bin/cat notes/"), so then the line must also go on into the
+// bundle's Contents folder, where a bundle's programs always live.
+func bundleProgram(folder, rest string) bool {
+	if !strings.HasPrefix(folder, "/") || strings.Contains(folder, " -") || strings.Contains(folder, " /") {
+		return false
+	}
+	return !strings.Contains(folder, " ") || strings.HasPrefix(rest, "Contents/")
 }
 
 // JoinNames lists names as "A", "A and B" or "A, B and C".

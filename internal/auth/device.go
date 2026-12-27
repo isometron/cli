@@ -35,11 +35,15 @@ type DeviceCode struct {
 }
 
 // Device runs GitHub's OAuth device flow. BaseURL defaults to
-// https://github.com; HTTP and Sleep can be replaced in tests.
+// https://github.com; HTTP, Sleep and Now can be replaced in tests.
 type Device struct {
 	BaseURL string
 	HTTP    *http.Client
 	Sleep   func(time.Duration)
+	Now     func() time.Time
+	// Unanswered, if set, is called once per Poll when GitHub has failed to
+	// answer three times in a row (the wait goes on), so the caller can say so.
+	Unanswered func()
 }
 
 const grantType = "urn:ietf:params:oauth:grant-type:device_code"
@@ -71,13 +75,23 @@ func (d Device) post(ctx context.Context, path string, form url.Values, out any)
 	if err != nil {
 		return transient{fmt.Errorf("couldn't read GitHub's answer: %w", err)}
 	}
-	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests || rateLimited(resp, b) {
 		return transient{fmt.Errorf("GitHub answered HTTP %d; try again in a minute", resp.StatusCode)}
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return fmt.Errorf("GitHub's answer wasn't JSON (HTTP %d)", resp.StatusCode)
 	}
 	return nil
+}
+
+// rateLimited reports whether a 403 is GitHub's rate limit (primary: no
+// requests left; secondary: said in the message) rather than a refusal.
+func rateLimited(resp *http.Response, body []byte) bool {
+	if resp.StatusCode != http.StatusForbidden {
+		return false
+	}
+	return resp.Header.Get("X-Ratelimit-Remaining") == "0" ||
+		strings.Contains(strings.ToLower(string(body)), "rate limit")
 }
 
 // Start asks GitHub for a code for this app. No scope is requested: the
@@ -107,19 +121,35 @@ func (d Device) Start(ctx context.Context, clientID string) (DeviceCode, error) 
 
 // Poll waits for the person to approve the code, checking back at GitHub's
 // interval (5 s longer after each "slow_down", and after every third network
-// error, GitHub 5xx or 429 in a row, which are waited out), and returns GitHub's access
-// token. It ends with ErrDenied, ErrExpired, the context's error, or GitHub's
-// own description of anything else. The token is only returned, never kept.
+// error, GitHub 5xx or rate limit in a row, which are waited out), and returns
+// GitHub's access token. The code's lifetime is measured by the clock, so time
+// spent waiting on a slow or dead network counts too. It ends with ErrDenied,
+// ErrExpired, the context's error, or GitHub's own description of anything
+// else. The token is only returned, never kept.
 func (d Device) Poll(ctx context.Context, clientID string, dc DeviceCode) (string, error) {
+	now := d.Now
+	if now == nil {
+		now = time.Now
+	}
 	interval := time.Duration(max(dc.Interval, 1)) * time.Second
-	limit := time.Duration(dc.ExpiresIn) * time.Second
+	var deadline time.Time
+	if dc.ExpiresIn > 0 {
+		deadline = now().Add(time.Duration(dc.ExpiresIn) * time.Second)
+	}
 	form := url.Values{"client_id": {clientID}, "device_code": {dc.DeviceCode}, "grant_type": {grantType}}
 	failures := 0
-	for waited := time.Duration(0); limit <= 0 || waited < limit; {
-		if err := d.sleep(ctx, interval); err != nil {
+	told := false
+	for {
+		wait := interval
+		if !deadline.IsZero() {
+			wait = min(wait, max(deadline.Sub(now()), 0)) // don't sleep past expiry
+		}
+		if err := d.sleep(ctx, wait); err != nil {
 			return "", err
 		}
-		waited += interval
+		if !deadline.IsZero() && !now().Before(deadline) {
+			return "", ErrExpired
+		}
 		var a struct {
 			AccessToken string `json:"access_token"`
 			Error       string `json:"error"`
@@ -138,6 +168,10 @@ func (d Device) Poll(ctx context.Context, clientID string, dc DeviceCode) (strin
 			// failure in a row so a struggling GitHub isn't hammered.
 			if failures++; failures%3 == 0 {
 				interval += 5 * time.Second
+				if !told && d.Unanswered != nil {
+					told = true
+					d.Unanswered()
+				}
 			}
 			continue
 		}
@@ -162,7 +196,6 @@ func (d Device) Poll(ctx context.Context, clientID string, dc DeviceCode) (strin
 			return "", fmt.Errorf("GitHub ended the sign-in: %s", firstNonEmpty(a.Description, a.Error))
 		}
 	}
-	return "", ErrExpired
 }
 
 func (d Device) sleep(ctx context.Context, dur time.Duration) error {

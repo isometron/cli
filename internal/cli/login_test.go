@@ -350,11 +350,16 @@ func TestStoppedLoginDoesNotSayUnreachable(t *testing.T) {
 // none is left on the platform that this machine doesn't know about (CLI #18).
 func TestCtrlCDuringExchangeStillSaves(t *testing.T) {
 	fakeGitHubDevice(t, map[string]any{"access_token": "gho_x"})
-	p := &fakeAuthPlatform{onExchange: func() { cancelLogin() }}
+	// Ctrl-C twice, then give the CLI a moment to answer before the platform does.
+	p := &fakeAuthPlatform{onExchange: func() { cancelLogin(); cancelLogin(); time.Sleep(200 * time.Millisecond) }}
 	addr := p.start(t)
 	code, out := runCmd("login")
 	if code != 0 || !strings.Contains(out, "Finishing sign-in") || !strings.Contains(out, "Signed in to") {
 		t.Fatalf("exit %d: %s", code, out)
+	}
+	// Ctrl-C gets an answer, once, saying why it's not stopping.
+	if n := strings.Count(out, "Still finishing sign-in (up to 30 s) so the token isn't left behind…"); n != 1 {
+		t.Errorf("'Still finishing' said %d times:\n%s", n, out)
 	}
 	c, ok, err := auth.Load(addr)
 	if err != nil || !ok || c.Token != "iso_SECRETTOKEN" {
@@ -384,5 +389,45 @@ func TestLogoutOldPlatform(t *testing.T) {
 	}
 	if _, ok, _ := auth.Load(addr); !ok {
 		t.Error("the sign-in was forgotten although the platform couldn't revoke it")
+	}
+}
+
+// Without Ctrl-C there's no "Still finishing" line.
+func TestExchangeWithoutCtrlCSaysNothingMore(t *testing.T) {
+	fakeGitHubDevice(t, map[string]any{"access_token": "gho_x"})
+	p := &fakeAuthPlatform{}
+	p.start(t)
+	if code, out := runCmd("login"); code != 0 || strings.Contains(out, "Still finishing") {
+		t.Errorf("exit %d: %s", code, out)
+	}
+}
+
+// When GitHub stops answering, login says so once and keeps waiting.
+func TestLoginSaysWhenGitHubIsNotAnswering(t *testing.T) {
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login/device/code":
+			json.NewEncoder(w).Encode(map[string]any{"device_code": "dev", "user_code": "C", "verification_uri": "u", "interval": 5, "expires_in": 900})
+		case "/login/oauth/access_token":
+			if polls.Add(1) <= 6 {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "gho_x"})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	old := newDevice
+	newDevice = func() auth.Device { return auth.Device{BaseURL: srv.URL, Sleep: func(time.Duration) {}} }
+	t.Cleanup(func() { newDevice = old })
+	p := &fakeAuthPlatform{}
+	p.start(t)
+	code, out := runCmd("login")
+	if code != 0 || !strings.Contains(out, "Signed in to") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if n := strings.Count(out, "GitHub isn't answering; still waiting…"); n != 1 {
+		t.Errorf("said %d times:\n%s", n, out)
 	}
 }
