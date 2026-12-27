@@ -35,14 +35,21 @@ var (
 )
 
 // defaultOllamaBase is the local Ollama's address: OLLAMA_HOST when set and on
-// this machine (host, host:port or a URL; 0.0.0.0 means listening everywhere,
-// so ask 127.0.0.1), else 127.0.0.1:11434. Another machine is never asked.
+// this machine (host, host:port, :port, a bare IPv6 address or a URL; 0.0.0.0
+// or :: means listening everywhere, so ask 127.0.0.1), else 127.0.0.1:11434.
+// Another machine is never asked.
 func defaultOllamaBase() string {
 	h := strings.TrimSpace(os.Getenv("OLLAMA_HOST"))
 	if h == "" {
 		return "http://127.0.0.1:11434"
 	}
 	if !strings.Contains(h, "://") {
+		switch ip := net.ParseIP(h); {
+		case ip != nil && strings.Contains(h, ":"):
+			h = "[" + h + "]" // a bare IPv6 address, like "::1"
+		case strings.HasPrefix(h, ":"):
+			h = "127.0.0.1" + h // port only, as Ollama reads it
+		}
 		h = "http://" + h
 	}
 	u, err := url.Parse(h)

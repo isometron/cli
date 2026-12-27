@@ -85,10 +85,21 @@ func TestOllamaHostSetting(t *testing.T) {
 		"0.0.0.0:9999":           "http://127.0.0.1:9999",
 		"127.0.0.1:11500":        "http://127.0.0.1:11500",
 		"http://localhost:11434": "http://localhost:11434",
+		// Port only: Ollama listens on 127.0.0.1 at that port.
+		":12345": "http://127.0.0.1:12345",
+		// Bare IPv6 addresses, with and without brackets.
+		"::1":               "http://[::1]:11434",
+		"[::1]":             "http://[::1]:11434",
+		"[::1]:9999":        "http://[::1]:9999",
+		"http://[::1]:9999": "http://[::1]:9999",
+		"::":                "http://127.0.0.1:11434",
+		"[::]:9999":         "http://127.0.0.1:9999",
 		// Another machine: never asked (the local app ignores shell settings),
 		// so the local default is checked instead.
 		"gpubox.lan:11434":         "http://127.0.0.1:11434",
 		"http://192.168.1.20:9999": "http://127.0.0.1:11434",
+		"fe80::1":                  "http://127.0.0.1:11434",
+		"[2001:db8::5]:9999":       "http://127.0.0.1:11434",
 	} {
 		t.Setenv("OLLAMA_HOST", in)
 		if got := defaultOllamaBase(); got != want {
