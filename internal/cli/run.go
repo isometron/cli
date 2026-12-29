@@ -23,6 +23,7 @@ import (
 	"github.com/isometron/cli/internal/procs"
 	"github.com/isometron/cli/internal/prompt"
 	"github.com/isometron/cli/internal/result"
+	"github.com/isometron/cli/internal/sensors"
 	"github.com/isometron/cli/internal/spec"
 	"github.com/isometron/cli/internal/submit"
 	"github.com/isometron/cli/internal/summary"
@@ -58,6 +59,9 @@ type runOptions struct {
 
 // detectMachine is hw.Detect, a variable so tests can choose the machine.
 var detectMachine = hw.Detect
+
+// readSensors is sensors.Read, a variable so tests never run the real tools.
+var readSensors = sensors.Read
 
 func runRun(args []string, stdout, stderr io.Writer) int {
 	var o runOptions
@@ -206,7 +210,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		cooling := func(depth int, pause time.Duration) {
 			fmt.Fprintln(stdout, coolingLine(m.ID, depth, pause))
 		}
-		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, bench.Options{Progress: progress, Cooling: cooling})
+		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, bench.Options{Progress: progress, Cooling: cooling, Sensors: readSensors})
 		if interrupted(m.ID) {
 			failed = true
 			break
@@ -301,10 +305,12 @@ func sustained(ctx context.Context, o runOptions, machine hw.Machine, build benc
 	}
 	started := time.Now()
 	fmt.Fprintf(stdout, "Sustained test: 10 minutes of writing with %s (started %s)\n", m.ID, started.Format("15:04"))
+	before := readSensors(ctx)
 	st, err := bench.Sustained(ctx, benchPath, path, bench.SustainedDuration)
 	if ctx.Err() != nil {
 		return "", "", false
 	}
+	st.SensorsBefore, st.SensorsAfter = before, readSensors(ctx)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return "", "", false

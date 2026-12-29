@@ -5,12 +5,14 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/isometron/cli/internal/bench"
 	"github.com/isometron/cli/internal/hw"
+	"github.com/isometron/cli/internal/sensors"
 	"github.com/isometron/cli/internal/spec"
 )
 
@@ -23,7 +25,8 @@ var (
 )
 
 func metric(samples ...float64) *bench.Metric {
-	return &bench.Metric{MedianTPS: bench.Median(samples), StddevTPS: bench.SampleStddev(samples), SamplesTPS: samples}
+	m := bench.NewMetric(samples)
+	return &m
 }
 
 func okDepth(depth int, tg *bench.Metric) bench.DepthResult {
@@ -325,7 +328,7 @@ func TestGenericNamesAreNotUsers(t *testing.T) {
 
 func TestWriteSustainedFile(t *testing.T) {
 	st := bench.SustainedResult{DurationS: 600, SustainedTPS: 30.7, FirstMinuteTPS: 36.5, DropPct: 15.9,
-		Samples: []bench.SustainedSample{{OffsetS: 4.1, TPS: 36.5}, {OffsetS: 600.2, TPS: 30.7}},
+		Samples:  []bench.SustainedSample{{OffsetS: 4.1, TPS: 36.5}, {OffsetS: 600.2, TPS: 30.7}},
 		Observed: &bench.Observed{Backend: "Metal"}, RawLog: "=== llama-bench -m /Users/dylan/q.gguf"}
 	r := NewSustained(m4, qwen4b(t), build, st, Scrubber{Homes: []string{"/Users/dylan"}}, measure)
 	path, err := WriteSustained(r, t.TempDir())
@@ -339,6 +342,69 @@ func TestWriteSustainedFile(t *testing.T) {
 	for _, want := range []string{`"kind": "sustained"`, `"sustained_tps": 30.7`, `"offset_s": 600.2`, `"backend": "Metal"`, `"id": "qwen3-4b"`, `-m ~/q.gguf`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("sustained file lacks %s:\n%s", want, b)
+		}
+	}
+}
+
+// Spec v0.2 section 10: "slowed during measurement" when repeat 7 is more
+// than 5% below repeat 3 and repeats 6 and 7 are both below repeats 3 and 4.
+func TestSlowedDuringMeasurementRule(t *testing.T) {
+	cases := []struct {
+		name    string
+		samples []float64
+		want    bool
+	}{
+		// The Mac at 8K (v0.1: 155.2, 151.9, 146.8 over repeats 3-5), as 7 repeats.
+		{"steady slide", []float64{157.5, 156.9, 155.2, 155.7, 153.0, 151.9, 146.8}, true},
+		{"one low repeat amid scatter", []float64{150, 151, 155, 154, 155, 156, 146}, false},
+		{"slide under 5%", []float64{157, 156, 155.2, 155.0, 153.0, 151.9, 148.0}, false},
+		{"flat", []float64{316.6, 315.9, 315.9, 316.8, 316.8, 316.2, 316.4}, false},
+		{"repeat 6 above repeat 4", []float64{157, 156, 155.2, 150.0, 153.0, 151.0, 140.0}, false},
+		{"not 7 repeats", []float64{155.2, 151.9, 146.8}, false},
+	}
+	for _, c := range cases {
+		notes := MetricNotes(metric(c.samples...))
+		if got := slices.Contains(notes, NoteSlowed); got != c.want {
+			t.Errorf("%s: notes = %v, want slowed_during_measurement: %v", c.name, notes, c.want)
+		}
+	}
+	// The note is shown on the measurement and isn't a warning: it's compared as normal.
+	r := New(m4, qwen4b(t), build, metalObserved(), []bench.DepthResult{
+		{Depth: 8192, Status: "ok", PP: metric(157.5, 156.9, 155.2, 155.7, 153.0, 151.9, 146.8), TG: metric(23.8, 23.8, 23.8, 23.8, 23.8, 23.8, 23.8)},
+	}, "", Scrubber{}, measure)
+	if !slices.Equal(r.Results[0].PP.Notes, []string{"slowed_during_measurement"}) || len(r.Results[0].TG.Notes) != 0 || len(r.Warnings) != 0 {
+		t.Errorf("pp notes %v, tg notes %v, warnings %v", r.Results[0].PP.Notes, r.Results[0].TG.Notes, r.Warnings)
+	}
+}
+
+// Unstable looks at repeats 3-7 only: the Mac's 32K warm-up ramp isn't
+// instability once discarded; scatter within repeats 3-7 still is.
+func TestUnstableUsesRepeatsThreeToSeven(t *testing.T) {
+	ramp := &bench.Metric{MedianTPS: 70.0, StddevTPS: 9.6, SamplesTPS: []float64{44.9, 60.6, 70.0, 70.0, 70.6, 70.3, 70.5}}
+	if notes := MetricNotes(ramp); slices.Contains(notes, NoteUnstable) {
+		t.Errorf("warm-up ramp: notes = %v, want not unstable", notes)
+	}
+	scatter := metric(70, 70, 60, 75, 62, 80, 70)
+	if notes := MetricNotes(scatter); !slices.Contains(notes, NoteUnstable) {
+		t.Errorf("scatter in repeats 3-7: notes = %v, want unstable", notes)
+	}
+	_, warnings := Checks(m4, metalObserved(), []bench.DepthResult{{Depth: 0, Status: "ok", PP: ramp, TG: metric(36, 36, 36, 36, 36, 36, 36)}})
+	if len(warnings) != 0 {
+		t.Errorf("warnings = %v, want none", warnings)
+	}
+}
+
+// Sensor readings are stored per depth, before and after; a depth with none
+// records null ("not available"), never zeros.
+func TestSensorsPerDepth(t *testing.T) {
+	gpu := []sensors.Reading{{Device: "GPU 0", Name: "power", Value: 287.4, Unit: "W", Scope: sensors.ScopeGPUCard}}
+	d0 := okDepth(0, metric(36, 36, 36, 36, 36, 36, 36))
+	d0.SensorsBefore, d0.SensorsAfter = gpu, []sensors.Reading{}
+	r := New(m4, qwen4b(t), build, metalObserved(), []bench.DepthResult{d0}, "", Scrubber{}, measure)
+	b, _ := Marshal(r)
+	for _, want := range []string{`"sensors_before": [`, `"scope": "GPU card"`, `"device": "GPU 0"`, `"sensors_after": null`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("result lacks %s:\n%s", want, b)
 		}
 	}
 }

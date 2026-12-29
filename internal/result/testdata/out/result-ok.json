@@ -60,7 +60,9 @@
           310.848,
           311.799,
           315.148
-        ]
+        ],
+        "kept_from": 3,
+        "notes": []
       },
       "tg": {
         "median_tps": 35.7066,
@@ -73,8 +75,12 @@
           35.5788,
           35.5546,
           35.7066
-        ]
-      }
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "sensors_before": null,
+      "sensors_after": null
     },
     {
       "depth": 8192,
@@ -90,7 +96,9 @@
           310.848,
           311.799,
           315.148
-        ]
+        ],
+        "kept_from": 3,
+        "notes": []
       },
       "tg": {
         "median_tps": 35.7066,
@@ -103,8 +111,12 @@
           35.5788,
           35.5546,
           35.7066
-        ]
-      }
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "sensors_before": null,
+      "sensors_after": null
     },
     {
       "depth": 32768,
@@ -120,7 +132,9 @@
           310.848,
           311.799,
           315.148
-        ]
+        ],
+        "kept_from": 3,
+        "notes": []
       },
       "tg": {
         "median_tps": 35.7066,
@@ -133,8 +147,12 @@
           35.5788,
           35.5546,
           35.7066
-        ]
-      }
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "sensors_before": null,
+      "sensors_after": null
     }
   ],
   "flags": [],

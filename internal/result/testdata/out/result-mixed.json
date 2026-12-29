@@ -60,7 +60,9 @@
           310.848,
           311.799,
           315.148
-        ]
+        ],
+        "kept_from": 3,
+        "notes": []
       },
       "tg": {
         "median_tps": 35.7066,
@@ -73,18 +75,26 @@
           35.5788,
           35.5546,
           35.7066
-        ]
-      }
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "sensors_before": null,
+      "sensors_after": null
     },
     {
       "depth": 8192,
       "status": "did_not_fit",
-      "reason": "out of memory"
+      "reason": "out of memory",
+      "sensors_before": null,
+      "sensors_after": null
     },
     {
       "depth": 32768,
       "status": "error",
-      "reason": "llama-bench exited with status 3"
+      "reason": "llama-bench exited with status 3",
+      "sensors_before": null,
+      "sensors_after": null
     }
   ],
   "flags": [],

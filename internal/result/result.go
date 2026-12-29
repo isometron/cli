@@ -13,6 +13,7 @@ import (
 
 	"github.com/isometron/cli/internal/bench"
 	"github.com/isometron/cli/internal/hw"
+	"github.com/isometron/cli/internal/sensors"
 	"github.com/isometron/cli/internal/spec"
 	"github.com/isometron/cli/internal/version"
 )
@@ -90,18 +91,48 @@ type Settings struct {
 }
 
 // DepthResult is "ok" with PP and TG, or "did_not_fit"/"error" with Reason.
+// SensorsBefore and SensorsAfter are null when no reading was available
+// (or the depth never ran).
 type DepthResult struct {
-	Depth  int     `json:"depth"`
-	Status string  `json:"status"`
-	Reason string  `json:"reason,omitempty"`
-	PP     *Metric `json:"pp,omitempty"`
-	TG     *Metric `json:"tg,omitempty"`
+	Depth         int       `json:"depth"`
+	Status        string    `json:"status"`
+	Reason        string    `json:"reason,omitempty"`
+	PP            *Metric   `json:"pp,omitempty"`
+	TG            *Metric   `json:"tg,omitempty"`
+	SensorsBefore []Reading `json:"sensors_before"`
+	SensorsAfter  []Reading `json:"sensors_after"`
 }
 
+// Metric is one measurement: every repeat in SamplesTPS, and the median and
+// standard deviation of the repeats from KeptFrom on (counting from 1).
 type Metric struct {
 	MedianTPS  float64   `json:"median_tps"`
 	StddevTPS  float64   `json:"stddev_tps"`
 	SamplesTPS []float64 `json:"samples_tps"`
+	KeptFrom   int       `json:"kept_from"`
+	Notes      []string  `json:"notes"`
+}
+
+// Reading is one power, temperature or throttle reading, with its scope.
+type Reading struct {
+	Device string  `json:"device,omitempty"`
+	Name   string  `json:"name"`
+	Value  float64 `json:"value"`
+	Unit   string  `json:"unit"`
+	Scope  string  `json:"scope"`
+}
+
+// toReadings converts sensor readings; none (or not read) gives nil, which
+// is written as null: "not available".
+func toReadings(rs []sensors.Reading) []Reading {
+	if len(rs) == 0 {
+		return nil
+	}
+	out := make([]Reading, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, Reading{Device: r.Device, Name: r.Name, Value: r.Value, Unit: r.Unit, Scope: r.Scope})
+	}
+	return out
 }
 
 // unknownBackend is recorded when no depth ran, so the backend was never observed.
@@ -139,7 +170,7 @@ func New(machine hw.Machine, model spec.Model, build bench.Build, observed *benc
 		}
 	}
 	for _, d := range results {
-		out := DepthResult{Depth: d.Depth, Status: d.Status}
+		out := DepthResult{Depth: d.Depth, Status: d.Status, SensorsBefore: toReadings(d.SensorsBefore), SensorsAfter: toReadings(d.SensorsAfter)}
 		if d.Status == "ok" {
 			out.PP, out.TG = toMetric(d.PP), toMetric(d.TG)
 		} else {
@@ -217,7 +248,11 @@ func toMetric(m *bench.Metric) *Metric {
 	if m == nil {
 		return nil
 	}
-	return &Metric{MedianTPS: m.MedianTPS, StddevTPS: m.StddevTPS, SamplesTPS: m.SamplesTPS}
+	keptFrom := bench.KeptFrom
+	if len(m.SamplesTPS) <= spec.WarmupRepeats {
+		keptFrom = 1
+	}
+	return &Metric{MedianTPS: m.MedianTPS, StddevTPS: m.StddevTPS, SamplesTPS: m.SamplesTPS, KeptFrom: keptFrom, Notes: MetricNotes(m)}
 }
 
 // Marshal encodes r as indented JSON without HTML escaping, so log text
@@ -291,6 +326,8 @@ type SustainedData struct {
 	FirstMinuteTPS float64           `json:"first_minute_tps"`
 	DropPct        float64           `json:"drop_pct"`
 	Samples        []SustainedSample `json:"samples"`
+	SensorsBefore  []Reading         `json:"sensors_before"`
+	SensorsAfter   []Reading         `json:"sensors_after"`
 }
 
 // SustainedSample is one run's TG speed and when it ended (seconds from the start).
@@ -317,6 +354,8 @@ func NewSustained(machine hw.Machine, model spec.Model, build bench.Build, st be
 			FirstMinuteTPS: st.FirstMinuteTPS,
 			DropPct:        st.DropPct,
 			Samples:        make([]SustainedSample, 0, len(st.Samples)),
+			SensorsBefore:  toReadings(st.SensorsBefore),
+			SensorsAfter:   toReadings(st.SensorsAfter),
 		},
 		RawLog: sc.Scrub(st.RawLog),
 	}

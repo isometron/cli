@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/isometron/cli/internal/sensors"
 	"github.com/isometron/cli/internal/spec"
 )
 
@@ -76,11 +77,14 @@ func Probe(path string) (Build, error) {
 
 // DepthResult is the outcome at one depth: Status is "ok" (PP and TG set),
 // "did_not_fit" or "error" (Reason set).
+// SensorsBefore and SensorsAfter are read just before and after llama-bench
+// runs (nil when the depth didn't run or no sensor reader was given).
 type DepthResult struct {
-	Depth  int
-	Status string
-	Reason string
-	PP, TG *Metric
+	Depth                       int
+	Status                      string
+	Reason                      string
+	PP, TG                      *Metric
+	SensorsBefore, SensorsAfter []sensors.Reading
 }
 
 // Progress is called with done == nil when a depth starts running, and with its
@@ -111,6 +115,9 @@ type Options struct {
 	Progress Progress
 	// Cooling is called before the pause that precedes a depth.
 	Cooling func(depth int, pause time.Duration)
+	// Sensors reads power, temperature and throttle state; it is called just
+	// before and just after each depth runs.
+	Sensors func(context.Context) []sensors.Reading
 }
 
 // RunModel runs llama-bench once per spec depth, after a Cooldown pause.
@@ -140,6 +147,10 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		if progress != nil {
 			progress(depth, nil)
 		}
+		var before, after []sensors.Reading
+		if opt.Sensors != nil {
+			before = opt.Sensors(ctx)
+		}
 		args := spec.BenchArgs(modelPath, depth)
 		fmt.Fprintf(&raw, "=== llama-bench %s\n", strings.Join(args, " "))
 
@@ -148,6 +159,13 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		runErr := cmd.Run()
 		raw.Write(stderr.Bytes())
+		if opt.Sensors != nil && ctx.Err() == nil {
+			after = opt.Sensors(ctx)
+		}
+		report := func(r DepthResult) {
+			r.SensorsBefore, r.SensorsAfter = before, after
+			report(r)
+		}
 
 		var exitErr *exec.ExitError
 		switch {

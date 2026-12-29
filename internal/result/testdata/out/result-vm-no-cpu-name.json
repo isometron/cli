@@ -39,7 +39,9 @@
     {
       "depth": 0,
       "status": "error",
-      "reason": "llama-bench exited with status 1"
+      "reason": "llama-bench exited with status 1",
+      "sensors_before": null,
+      "sensors_after": null
     }
   ],
   "flags": [],

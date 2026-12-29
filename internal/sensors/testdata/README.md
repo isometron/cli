@@ -1,0 +1,13 @@
+# Sensor outputs used by the tests
+
+- `ioreg-ac.txt`: real output of `ioreg -rw0 -c AppleSmartBattery` on an M4
+  MacBook Air on its 30 W adapter, cut down to the two fields the CLI reads
+  (`ExternalConnected` and `PowerTelemetryData`). Everything else, including
+  serial numbers, was removed, and the registry id was zeroed.
+- `ioreg-battery.txt`: the same, edited to look like the MacBook on battery
+  (`ExternalConnected = No`, `SystemPowerIn = 0`).
+- `nvidia-smi-2gpus.csv`, `vcgencmd-*.txt`: **synthetic**, written from the
+  documented formats of `nvidia-smi --query-gpu=… --format=csv` and of the
+  Raspberry Pi's `vcgencmd measure_temp`, `get_throttled` and
+  `pmic_read_adc`. They are not captures from real machines; CLI v0.4
+  Task 8 checks them against the real outputs.

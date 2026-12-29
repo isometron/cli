@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isometron/cli/internal/sensors"
 )
 
 func readFixture(t *testing.T, name string) string {
@@ -481,5 +483,27 @@ func TestCudaOOMWithLongBacktraceIsDidNotFit(t *testing.T) {
 	early := "ggml_backend: failed to allocate pinned buffer, falling back to pageable memory\n"
 	if IsOutOfMemory(early + bt.String() + "CUDA error: an illegal memory access was encountered\n") {
 		t.Error("a generic early warning still turns a crash into out of memory")
+	}
+}
+
+// Sensors are read just before and just after each depth runs, and stored
+// with that depth; a depth that never ran has none.
+func TestRunModelReadsSensorsAroundEachDepth(t *testing.T) {
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/ok.json"`)
+	n := 0
+	read := func(context.Context) []sensors.Reading {
+		n++
+		return []sensors.Reading{{Name: "power", Value: float64(n), Unit: "W", Scope: sensors.ScopeWholeComputer}}
+	}
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 8192, Options{Sensors: read})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, a := results[0].SensorsBefore, results[0].SensorsAfter; len(b) != 1 || b[0].Value != 1 || len(a) != 1 || a[0].Value != 2 {
+		t.Errorf("depth 0 sensors before %+v after %+v, want readings 1 and 2", b, a)
+	}
+	if results[1].SensorsBefore != nil || results[1].SensorsAfter != nil {
+		t.Errorf("a depth that never ran has sensors: %+v", results[1])
 	}
 }

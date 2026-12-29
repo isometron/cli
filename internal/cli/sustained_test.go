@@ -170,3 +170,30 @@ func TestNoSustainedFlag(t *testing.T) {
 		}
 	}
 }
+
+// Review focus 2: a machine with no readable sensors runs normally and its
+// files record null ("not available") for every reading, never zeros.
+func TestRunWithoutSensorsRecordsNotAvailable(t *testing.T) {
+	noNetwork(t)
+	m4Machine(t)
+	fakeModel(t)
+	bin, _ := workingBench(t)
+	out := filepath.Join(t.TempDir(), "r")
+	var stdout, errb bytes.Buffer
+	if code := Main([]string{"run", "--yes", "--models", "qwen3-4b", "--out", out, "--no-update-check", "--llama-bench", bin}, &stdout, &errb); code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, stdout.String(), errb.String())
+	}
+	entries, _ := os.ReadDir(out)
+	if len(entries) != 2 {
+		t.Fatalf("files = %v", entries)
+	}
+	for _, e := range entries {
+		b, _ := os.ReadFile(filepath.Join(out, e.Name()))
+		if n := strings.Count(string(b), `"sensors_before": null`); n == 0 {
+			t.Errorf("%s: no null sensors_before", e.Name())
+		}
+		if strings.Contains(string(b), `"sensors_before": [`) || strings.Contains(string(b), `"scope"`) {
+			t.Errorf("%s: readings recorded with no sensors:\n%s", e.Name(), b)
+		}
+	}
+}

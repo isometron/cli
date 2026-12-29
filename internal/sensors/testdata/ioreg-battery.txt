@@ -1,0 +1,6 @@
++-o AppleSmartBattery  <class AppleSmartBattery, id 0x100000000, registered, matched, active, busy 0 (4 ms), retain 9>
+  | {
+  |   "ExternalConnected" = No
+  |   "PowerTelemetryData" = {"AccumulatedWallEnergyEstimate"=2280962497,"SystemEnergyConsumed"=1773,"SystemPowerInAccumulatorCount"=1512759,"AdapterEfficiencyLoss"=18446744073709551576,"SystemLoad"=6385,"AccumulatedSystemLoad"=8577840435,"AccumulatedSystemEnergyConsumed"=42734910303007,"SystemCurrentIn"=316,"WallEnergyEstimate"=1733,"AccumSystemEffectiveTotalLoadCount"=0,"SystemLoadAccumulatorCount"=1738169,"AdapterEfficiencyLossAccumulatorCount"=1470442,"AccumSystemEffectiveTotalLoad"=0,"SystemVoltageIn"=20203,"SystemPowerIn"=0,"AccumulatedBatteryPower"=98944368,"PowerTelemetryErrorCount"=0,"AccumulatedAdapterEfficiencyLoss"=5247088447919667,"SystemEffectiveTotalLoad"=0,"BatteryPowerAccumulatorCount"=11563,"AccumulatedSystemPowerIn"=153845677915333,"BatteryPower"=0,"AccumulatedBatteryDischarge"=18446744073572074018,"BatteryDischargeAccumulatorCount"=61015}
+  | }
+

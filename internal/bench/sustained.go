@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/isometron/cli/internal/sensors"
 	"github.com/isometron/cli/internal/spec"
 )
 
@@ -39,6 +40,8 @@ type SustainedResult struct {
 	DropPct  float64
 	Observed *Observed // backend and settings from llama-bench's JSON
 	RawLog   string
+	// SensorsBefore and SensorsAfter are read by the caller around the test.
+	SensorsBefore, SensorsAfter []sensors.Reading
 }
 
 const minute = 60.0
