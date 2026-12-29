@@ -15,11 +15,19 @@ import (
 	"github.com/isometron/cli/internal/spec"
 )
 
-// PinnedBuild is the llama.cpp build used for flagship runs. It must match
-// scripts/llama-cpp-version (a test checks this).
-const PinnedBuild = "b13041"
+// PinnedBuild is the llama.cpp build used for flagship runs: stable release
+// PinnedVersion (spec v0.2 section 6). It must match scripts/llama-cpp-version
+// (a test checks this).
+const (
+	PinnedBuild   = "b13368"
+	PinnedVersion = "1.2.0"
+)
 
-// ReleasesURL is the download page for the pinned build.
+// PinnedName names the pinned build in messages.
+const PinnedName = "llama.cpp v" + PinnedVersion + " (build " + PinnedBuild + ")"
+
+// ReleasesURL is the download page for the pinned build. llama.cpp publishes
+// the stable release's binaries under its build tag.
 const ReleasesURL = "https://github.com/ggml-org/llama.cpp/releases/tag/" + PinnedBuild
 
 // Find returns the llama-bench to use: explicit if given, else the one on PATH.
@@ -33,7 +41,7 @@ func Find(explicit string) (string, error) {
 	}
 	p, err := exec.LookPath("llama-bench")
 	if err != nil {
-		return "", fmt.Errorf("llama-bench not found. Install llama.cpp build %s from %s, then put llama-bench on your PATH or pass --llama-bench PATH", PinnedBuild, ReleasesURL)
+		return "", fmt.Errorf("llama-bench not found. Install %s from %s, then put llama-bench on your PATH or pass --llama-bench PATH", PinnedName, ReleasesURL)
 	}
 	return p, nil
 }
@@ -54,7 +62,7 @@ func Probe(path string) (Build, error) {
 		return Build{}, fmt.Errorf("llama-bench at %s failed to start (%v):\n%s", path, helpErr, lastLines(string(help), 3))
 	}
 	if !strings.Contains(string(help), "--n-depth") {
-		return Build{}, fmt.Errorf("%s is too old: it has no -d/--n-depth option. Install llama.cpp build %s from %s", path, PinnedBuild, ReleasesURL)
+		return Build{}, fmt.Errorf("%s is too old: it has no -d/--n-depth option. Install %s from %s", path, PinnedName, ReleasesURL)
 	}
 	out, _ := exec.Command(path, "--version").CombinedOutput()
 	m := versionRe.FindStringSubmatch(string(out))

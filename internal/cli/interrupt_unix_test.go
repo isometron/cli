@@ -31,7 +31,7 @@ func TestSIGTERMStopsRunCleanly(t *testing.T) {
 	var out, errb bytes.Buffer
 	done := make(chan int)
 	go func() {
-		done <- Main([]string{"run", "--yes", "--models", "qwen3-4b,qwen3.5-9b", "--models-dir", dir, "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+		done <- Main([]string{"run", "--yes", "--models", "qwen3-4b,qwen3.5-9b", "--models-dir", dir, "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	}()
 	select {
 	case code := <-done:

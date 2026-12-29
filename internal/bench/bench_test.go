@@ -166,6 +166,19 @@ func TestFindLlamaBenchMissing(t *testing.T) {
 	}
 }
 
+// Spec v0.2 section 6 pins llama.cpp v1.2.0 (build b13368), and the message
+// for a missing llama-bench names it.
+func TestPinnedBuildIsV120(t *testing.T) {
+	if PinnedBuild != "b13368" || PinnedVersion != "1.2.0" {
+		t.Errorf("pinned = %s / %s, want b13368 / 1.2.0", PinnedBuild, PinnedVersion)
+	}
+	t.Setenv("PATH", t.TempDir())
+	_, err := Find("")
+	if err == nil || !strings.Contains(err.Error(), "llama.cpp v1.2.0 (build b13368)") || !strings.Contains(err.Error(), "releases/tag/b13368") {
+		t.Errorf("err = %v, want it to name llama.cpp v1.2.0 (build b13368) and its release page", err)
+	}
+}
+
 func TestPinnedBuildMatchesScript(t *testing.T) {
 	b, err := os.ReadFile("../../scripts/llama-cpp-version")
 	if err != nil {

@@ -27,7 +27,7 @@ func TestTableFormat(t *testing.T) {
 	t.Log("\n" + got)
 
 	lines := strings.Split(got, "\n")
-	if want := "Apple M4 (16 GB) · llama.cpp 1.1.1-dev b13034 (Metal) · spec v0.1"; lines[0] != want {
+	if want := "Apple M4 (16 GB) · llama.cpp 1.1.1-dev b13034 (Metal) · spec v0.2"; lines[0] != want {
 		t.Errorf("header = %q, want %q", lines[0], want)
 	}
 	for _, want := range []string{"612 ± 4", "35.8 ± 0.1", "402 ± 1", "did not fit", "error: llama-bench exited with status 3"} {

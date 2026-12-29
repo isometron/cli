@@ -1,6 +1,6 @@
 {
   "schema_version": "0.1",
-  "spec_version": "0.1",
+  "spec_version": "0.2",
   "cli_version": "dev",
   "measured_at": "2026-12-06T20:01:02Z",
   "hardware": {

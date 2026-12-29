@@ -273,9 +273,9 @@ func acceptBuild(o runOptions, build bench.Build, stdout, stderr io.Writer) bool
 		return true
 	}
 	fmt.Fprint(stdout, box(
-		fmt.Sprintf("WARNING: this is llama.cpp %s; spec v%s flagship results use %s.", got, spec.Version, bench.PinnedBuild),
+		fmt.Sprintf("WARNING: this is llama.cpp %s; spec v%s flagship results use %s.", got, spec.Version, bench.PinnedName),
 		"Results from different builds may not be comparable.",
-		fmt.Sprintf("Install %s from %s and pass --llama-bench PATH.", bench.PinnedBuild, bench.ReleasesURL),
+		fmt.Sprintf("Install it from %s and pass --llama-bench PATH.", bench.ReleasesURL),
 	))
 	if !isInteractive() || o.yes {
 		fmt.Fprintf(stdout, "Continuing with llama.cpp %s; the build is recorded in each result.\n", got)
@@ -284,7 +284,7 @@ func acceptBuild(o runOptions, build bench.Build, stdout, stderr io.Writer) bool
 	if prompt.Confirm(stdin, stdout, fmt.Sprintf("Continue with llama.cpp %s anyway?", got), true, false, false) {
 		return true
 	}
-	fmt.Fprintf(stderr, "Stopped. Run again with --llama-bench pointing to llama.cpp %s.\n", bench.PinnedBuild)
+	fmt.Fprintf(stderr, "Stopped. Run again with --llama-bench pointing to %s.\n", bench.PinnedName)
 	return false
 }
 

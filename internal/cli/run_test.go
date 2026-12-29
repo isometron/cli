@@ -48,7 +48,7 @@ func TestRunWarnsAndContinuesOnUnpinnedBuild(t *testing.T) {
 	var out, errb bytes.Buffer
 	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 12359)}, &out, &errb)
 	all := out.String() + errb.String()
-	for _, want := range []string{"WARNING: this is llama.cpp b12359; spec v0.1 flagship results use b13041.", "releases/tag/b13041", "Continuing with llama.cpp b12359", "downloading"} {
+	for _, want := range []string{"WARNING: this is llama.cpp b12359; spec v0.2 flagship results use llama.cpp v1.2.0 (build b13368).", "releases/tag/b13368", "Continuing with llama.cpp b12359", "downloading"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("output lacks %q:\n%s", want, all)
 		}
@@ -58,7 +58,7 @@ func TestRunWarnsAndContinuesOnUnpinnedBuild(t *testing.T) {
 func TestRunAcceptsPinnedBuild(t *testing.T) {
 	noNetwork(t)
 	var out, errb bytes.Buffer
-	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	if all := out.String() + errb.String(); strings.Contains(all, "WARNING") {
 		t.Errorf("pinned build should not warn:\n%s", all)
 	}
@@ -72,7 +72,7 @@ func fakeReleases(t *testing.T) *atomic.Int32 {
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if strings.HasSuffix(r.URL.Path, "metadata.json") {
-			fmt.Fprint(w, `{"cli_version":"0.2.0","spec_version":"0.2"}`)
+			fmt.Fprint(w, `{"cli_version":"0.2.0","spec_version":"0.3"}`)
 			return
 		}
 		fmt.Fprintf(w, `{"tag_name":"v0.2.0","html_url":"https://github.com/isometron/cli/releases/tag/v0.2.0","assets":[{"name":"metadata.json","browser_download_url":"%s/metadata.json"}]}`, srv.URL)
@@ -96,7 +96,7 @@ func TestUpdateNotice(t *testing.T) {
 	for _, want := range []string{
 		"This CLI is out of date: you have v0.1.0, and v0.2.0 is available.",
 		"Download: https://github.com/isometron/cli/releases/tag/v0.2.0",
-		"The new version uses spec v0.2. Results from v0.1 won't be compared with v0.2 results.",
+		"The new version uses spec v0.3. Results from v0.2 won't be compared with v0.3 results.",
 		"Continuing (non-interactive).",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -207,7 +207,7 @@ func TestRunWarnsAboutOtherServersAndContinuesInScripts(t *testing.T) {
 		noNetwork(t)
 		withProcesses(t, "/usr/local/bin/ollama serve", nil)
 		var out, errb bytes.Buffer
-		args := append([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, extra...)
+		args := append([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, extra...)
 		Main(args, &out, &errb)
 		all := out.String() + errb.String()
 		for _, want := range []string{"WARNING: another model server is running: Ollama", "Continuing with Ollama running.", "downloading"} {
@@ -226,7 +226,7 @@ func TestRunStopsAtOtherServerWhenUserSaysNo(t *testing.T) {
 	stdin = strings.NewReader("n\n")
 	defer func() { stdin = strings.NewReader("") }()
 	var out, errb bytes.Buffer
-	code := Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	code := Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
@@ -242,7 +242,7 @@ func TestProcessListFailureIsIgnored(t *testing.T) {
 	noNetwork(t)
 	withProcesses(t, "", errors.New("ps: not found"))
 	var out, errb bytes.Buffer
-	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	all := out.String() + errb.String()
 	if strings.Contains(all, "another model server") || !strings.Contains(all, "downloading") {
 		t.Errorf("a failed process list should be silent and the run should continue:\n%s", all)
@@ -396,7 +396,7 @@ func TestIdleOllamaIsLoggedNotWarned(t *testing.T) {
 	defer func() { isInteractive = func() bool { return false } }()
 	stdin = strings.NewReader("") // a prompt would read EOF and stop the run
 	var out, errb bytes.Buffer
-	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	all := out.String() + errb.String()
 	if !strings.Contains(all, "Ollama is running with no model loaded, so it won't affect the results.") {
 		t.Errorf("no note:\n%s", all)
@@ -415,7 +415,7 @@ func TestLoadedOllamaStillWarns(t *testing.T) {
 	withProcesses(t, "/usr/local/bin/ollama serve", nil)
 	withServing(t, map[string]procs.State{"Ollama": procs.IsServing})
 	var out, errb bytes.Buffer
-	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	if !strings.Contains(out.String(), "WARNING: another model server is running: Ollama") {
 		t.Errorf("no warning:\n%s", out.String())
 	}
@@ -426,7 +426,7 @@ func TestUnknownLMStudioWarnsWithNote(t *testing.T) {
 	withProcesses(t, "/Applications/LM Studio.app/Contents/MacOS/LM Studio", nil)
 	withServing(t, map[string]procs.State{"LM Studio": procs.Unknown})
 	var out, errb bytes.Buffer
-	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	if !strings.Contains(out.String(), "(LM Studio is open; if a model is loaded it uses memory)") {
 		t.Errorf("no LM Studio note:\n%s", out.String())
 	}

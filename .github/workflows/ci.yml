@@ -18,19 +18,24 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - uses: astral-sh/setup-uv@v10.4.1
-      - name: Result files match the methodology repo's schema
+      # The v0.2 schema is still being written alongside this branch: until it
+      # lands in the methodology repo (CLI v0.4 Task 7), the files are checked
+      # against the working copy in testdata.
+      - name: Result files match the result schema
         run: |
           uvx check-jsonschema \
-            --schemafile https://raw.githubusercontent.com/isometron/methodology/main/spec/v0.1/result.schema.json \
+            --schemafile internal/result/testdata/result.schema.json \
             internal/result/testdata/out/*.json
 
   models-drift:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Spec v0.2 is a draft (isometron/methodology#11): compare with its
+      # branch until it is merged, then with main (CLI v0.4 Task 9).
       - name: Embedded models.json matches the methodology repo
         run: |
-          curl -sfL https://raw.githubusercontent.com/isometron/methodology/main/spec/v0.1/models.json \
+          curl -sfL https://raw.githubusercontent.com/isometron/methodology/spec-v0.2-draft/spec/v0.2/models.json \
             | diff - internal/spec/models.json
 
   cross-build:

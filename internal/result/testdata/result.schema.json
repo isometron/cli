@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/isometron/methodology/blob/main/spec/v0.1/result.schema.json",
+  "title": "Isometron benchmark result (spec v0.1)",
+  "description": "One benchmark run of one model on one machine, measured under spec v0.1. Licensed CC BY 4.0.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "spec_version", "cli_version", "measured_at", "hardware", "software", "model", "settings", "results", "flags", "warnings", "raw_log"],
+  "properties": {
+    "schema_version": {"const": "0.1"},
+    "spec_version": {"const": "0.2"},
+    "cli_version": {"type": "string", "minLength": 1},
+    "measured_at": {"type": "string", "format": "date-time", "description": "UTC time the run started."},
+
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os_family", "cpu", "ram_bytes", "apple_chip", "board", "gpus"],
+      "properties": {
+        "os_family": {"enum": ["darwin", "linux"]},
+        "cpu": {"type": "string", "minLength": 1},
+        "ram_bytes": {"type": "integer", "minimum": 1},
+        "apple_chip": {"type": ["string", "null"], "description": "Apple Silicon chip name; null elsewhere."},
+        "board": {"type": ["string", "null"], "description": "Single-board computer model, e.g. Raspberry Pi; null elsewhere."},
+        "gpus": {
+          "type": "array",
+          "description": "Discrete GPUs. Empty on Apple Silicon and CPU-only machines.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "memory_bytes"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "memory_bytes": {"type": "integer", "minimum": 1}
+            }
+          }
+        }
+      }
+    },
+
+    "software": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "os_version", "kernel", "gpu_driver", "cuda_version", "runtime"],
+      "properties": {
+        "os": {"type": "string", "minLength": 1},
+        "os_version": {"type": "string", "minLength": 1},
+        "kernel": {"type": ["string", "null"]},
+        "gpu_driver": {"type": ["string", "null"]},
+        "cuda_version": {"type": ["string", "null"]},
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version", "build_number", "build_commit", "backend"],
+          "properties": {
+            "name": {"const": "llama.cpp"},
+            "version": {"type": "string", "minLength": 1},
+            "build_number": {"type": "integer", "minimum": 1},
+            "build_commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+            "backend": {"type": "string", "minLength": 1, "description": "e.g. Metal, CUDA, ROCm, Vulkan, CPU."}
+          }
+        }
+      }
+    },
+
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "repository", "revision", "file", "sha256", "format", "quantization"],
+      "properties": {
+        "id": {"enum": ["qwen3-4b", "qwen3.5-9b", "gpt-oss-20b", "qwen3.8-27b", "gemma4-26b-a4b", "gpt-oss-120b"]},
+        "repository": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "file": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "format": {"const": "gguf"},
+        "quantization": {"enum": ["Q4_K_M", "MXFP4"]}
+      }
+    },
+
+    "settings": {
+      "description": "Settings the runtime actually used. Null only when no depth ran.",
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gpu_layers_offloaded", "gpu_layers_total", "flash_attention", "kv_cache_type_k", "kv_cache_type_v", "batch_size", "ubatch_size", "threads", "split_mode"],
+          "properties": {
+            "gpu_layers_offloaded": {"type": "integer", "minimum": 0},
+            "gpu_layers_total": {"type": "integer", "minimum": 0},
+            "flash_attention": {"type": "boolean"},
+            "kv_cache_type_k": {"type": "string"},
+            "kv_cache_type_v": {"type": "string"},
+            "batch_size": {"type": "integer", "minimum": 1},
+            "ubatch_size": {"type": "integer", "minimum": 1},
+            "threads": {"type": "integer", "minimum": 1},
+            "split_mode": {"type": "string"}
+          }
+        }
+      ]
+    },
+
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {"$ref": "#/$defs/depth_result"}
+    },
+
+    "flags": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Problems that hold a result for review and exclude it from comparisons.",
+      "items": {"enum": ["cpu_fallback"]}
+    },
+    "warnings": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Published with a label and excluded from comparisons.",
+      "items": {"enum": ["unstable"]}
+    },
+    "raw_log": {"type": "string", "description": "Full runtime output with the user's home directory replaced by ~."}
+  },
+
+  "$defs": {
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["median_tps", "stddev_tps", "samples_tps"],
+      "properties": {
+        "median_tps": {"type": "number", "minimum": 0},
+        "stddev_tps": {"type": "number", "minimum": 0},
+        "samples_tps": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"type": "number", "minimum": 0}}
+      }
+    },
+    "depth_result": {
+      "type": "object",
+      "required": ["depth", "status"],
+      "properties": {
+        "depth": {"enum": [0, 8192, 32768]},
+        "status": {"enum": ["ok", "did_not_fit", "error"]}
+      },
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": ["depth", "status", "pp", "tg"],
+          "properties": {
+            "depth": true,
+            "status": {"const": "ok"},
+            "pp": {"$ref": "#/$defs/metric"},
+            "tg": {"$ref": "#/$defs/metric"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["depth", "status", "reason"],
+          "properties": {
+            "depth": true,
+            "status": {"enum": ["did_not_fit", "error"]},
+            "reason": {"type": "string", "minLength": 1}
+          }
+        }
+      ]
+    }
+  }
+}

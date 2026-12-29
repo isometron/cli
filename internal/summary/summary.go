@@ -21,7 +21,7 @@ type Row struct {
 
 // Table returns a header line followed by one line per model and depth, e.g.
 //
-//	Apple M4 (16 GB) · llama.cpp 1.1.1-dev b13041 (Metal) · spec v0.1
+//	Apple M4 (16 GB) · llama.cpp 1.2.0 b13368 (Metal) · spec v0.2
 //
 //	MODEL      DEPTH  PP (tok/s)  TG (tok/s)
 //	qwen3-4b   0      312 ± 2     35.8 ± 0.1

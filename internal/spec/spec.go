@@ -1,4 +1,4 @@
-// Package spec holds the fixed values of Isometron benchmark spec v0.1 and
+// Package spec holds the fixed values of Isometron benchmark spec v0.2 and
 // its standard model list, embedded from the methodology repo's models.json.
 package spec
 
@@ -10,13 +10,16 @@ import (
 )
 
 // Version is the spec version these values belong to.
-const Version = "0.1"
+const Version = "0.2"
 
-// Test matrix and repetitions (spec sections 3 and 4).
+// Test matrix and repetitions (spec sections 3 and 4). Of the Repetitions,
+// the first WarmupRepeats are kept in the result file but left out of the
+// median and standard deviation.
 const (
-	PromptTokens = 512
-	GenTokens    = 128
-	Repetitions  = 5
+	PromptTokens  = 512
+	GenTokens     = 128
+	Repetitions   = 7
+	WarmupRepeats = 2
 )
 
 // Depths are the context depths every model is measured at (spec section 3).
@@ -47,8 +50,12 @@ type Model struct {
 	ParamsTotal  int64  `json:"params_total"`
 	ParamsActive int64  `json:"params_active"`
 	MaxContext   int    `json:"max_context"`
-	GGUF         GGUF   `json:"gguf"`
-	MLX          MLX    `json:"mlx"`
+	// MemoryNeededMiB is the memory llama.cpp reserves at each depth (model,
+	// context cache and working buffers), keyed by depth. 0 means not yet
+	// measured (spec section 6).
+	MemoryNeededMiB map[int]int64 `json:"memory_needed_mib"`
+	GGUF            GGUF          `json:"gguf"`
+	MLX             MLX           `json:"mlx"`
 }
 
 //go:embed models.json
@@ -88,7 +95,7 @@ func ByID(id string) (Model, bool) {
 }
 
 // BenchArgs returns the exact llama-bench arguments for one model at one depth
-// (spec section 5). Automatic memory fitting (--fit-target) is off by default
+// (spec section 6). Automatic memory fitting (--fit-target) is off by default
 // in llama-bench and must stay off, so it is never passed.
 func BenchArgs(modelPath string, depth int) []string {
 	return []string{
@@ -105,5 +112,25 @@ func BenchArgs(modelPath string, depth int) []string {
 		"-ub", "512",
 		"-o", "json",
 		"-v",
+	}
+}
+
+// SustainedArgs returns the llama-bench arguments for one run of the
+// sustained test (spec section 5): TG only, at depth 0, one repeat, with the
+// standard settings and without -v (its log isn't needed).
+func SustainedArgs(modelPath string) []string {
+	return []string{
+		"-m", modelPath,
+		"-p", "0",
+		"-n", strconv.Itoa(GenTokens),
+		"-d", "0",
+		"-r", "1",
+		"-ngl", "999",
+		"-fa", "on",
+		"-ctk", "f16",
+		"-ctv", "f16",
+		"-b", "2048",
+		"-ub", "512",
+		"-o", "json",
 	}
 }

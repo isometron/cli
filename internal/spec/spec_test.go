@@ -34,11 +34,41 @@ func TestByID(t *testing.T) {
 	}
 }
 
-func TestBenchArgs(t *testing.T) {
+// Spec v0.2 section 4: 7 repeats (the first 2 are warm-up, discarded later).
+func TestBenchArgsSevenRepeats(t *testing.T) {
 	got := BenchArgs("/m.gguf", 8192)
-	want := []string{"-m", "/m.gguf", "-p", "512", "-n", "128", "-d", "8192", "-r", "5",
+	want := []string{"-m", "/m.gguf", "-p", "512", "-n", "128", "-d", "8192", "-r", "7",
 		"-ngl", "999", "-fa", "on", "-ctk", "f16", "-ctv", "f16", "-b", "2048", "-ub", "512", "-o", "json", "-v"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("BenchArgs = %v\nwant       %v", got, want)
+	}
+}
+
+// Spec v0.2 section 6: the sustained test's command, without -v.
+func TestSustainedArgs(t *testing.T) {
+	got := SustainedArgs("/q.gguf")
+	want := []string{"-m", "/q.gguf", "-p", "0", "-n", "128", "-d", "0", "-r", "1",
+		"-ngl", "999", "-fa", "on", "-ctk", "f16", "-ctv", "f16", "-b", "2048", "-ub", "512", "-o", "json"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("SustainedArgs = %v\nwant           %v", got, want)
+	}
+}
+
+// Every model carries a memory-needed figure for every spec depth (0 until
+// the reference runs measure it).
+func TestModelsCarryMemoryNeeded(t *testing.T) {
+	if Version != "0.2" {
+		t.Errorf("Version = %q, want 0.2", Version)
+	}
+	for _, m := range Models() {
+		if len(m.MemoryNeededMiB) != len(Depths) {
+			t.Errorf("%s: memory_needed_mib has %d depths, want %d", m.ID, len(m.MemoryNeededMiB), len(Depths))
+		}
+		for _, d := range Depths {
+			v, ok := m.MemoryNeededMiB[d]
+			if !ok || v < 0 {
+				t.Errorf("%s: memory_needed_mib[%d] = %d (present %v), want >= 0", m.ID, d, v, ok)
+			}
+		}
 	}
 }
