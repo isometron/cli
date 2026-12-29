@@ -5,7 +5,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/isometron/cli/internal/bench"
-	"github.com/isometron/cli/internal/spec"
 )
 
 // `kill <pid>` (SIGTERM, e.g. stopping a nohup run) stops the run like Ctrl-C:
@@ -55,32 +53,6 @@ func TestSIGTERMStopsRunCleanly(t *testing.T) {
 	}
 }
 
-// fakeModel makes run use path as the verified model file for every model,
-// without hashing or downloading.
-func fakeModel(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "model.gguf")
-	old := prepareModel
-	prepareModel = func(context.Context, spec.Model, string, io.Writer) (string, error) { return path, nil }
-	t.Cleanup(func() { prepareModel = old })
-	return path
-}
-
-// benchScript writes a llama-bench stand-in reporting the pinned build that
-// runs body for a benchmark.
-func benchScript(t *testing.T, body string) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "llama-bench")
-	script := `#!/bin/sh
-if [ "$1" = "--help" ]; then echo "  -d, --n-depth <n>"; exit 0; fi
-if [ "$1" = "--version" ]; then echo "version: 1.2.0 (build 13368, commit 0123abc)" >&2; exit 0; fi
-` + body
-	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
 // Review focus 1: Ctrl-C (here SIGTERM) during the 60-second pause stops the
 // run promptly; llama-bench never starts and no result file is written.
 func TestInterruptDuringCooldownWritesNothing(t *testing.T) {
@@ -103,7 +75,7 @@ func TestInterruptDuringCooldownWritesNothing(t *testing.T) {
 	time.AfterFunc(300*time.Millisecond, func() { _ = syscall.Kill(os.Getpid(), syscall.SIGTERM) })
 	var stdout, errb bytes.Buffer
 	start := time.Now()
-	code := Main([]string{"run", "--yes", "--models", "qwen3-4b", "--out", out, "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
+	code := Main([]string{"run", "--yes", "--no-sustained", "--models", "qwen3-4b", "--out", out, "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
 	all := stdout.String() + errb.String()
 	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("run took %s after SIGTERM during the pause", took)
@@ -116,6 +88,34 @@ func TestInterruptDuringCooldownWritesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Error("llama-bench started after the interrupt")
+	}
+	if entries, _ := os.ReadDir(out); len(entries) != 0 {
+		t.Errorf("result files written: %v", entries)
+	}
+}
+
+// Review focus 1: Ctrl-C during the 10-minute sustained test stops it
+// promptly; no sustained file is written and no model is benchmarked.
+func TestInterruptDuringSustainedWritesNothing(t *testing.T) {
+	noNetwork(t)
+	fakeModel(t)
+	marker := filepath.Join(t.TempDir(), "calls")
+	bin := benchScript(t, `echo "$@" >> "`+marker+`"; exec sleep 5`)
+	out := filepath.Join(t.TempDir(), "results")
+	time.AfterFunc(300*time.Millisecond, func() { _ = syscall.Kill(os.Getpid(), syscall.SIGTERM) })
+	var stdout, errb bytes.Buffer
+	start := time.Now()
+	code := Main([]string{"run", "--yes", "--models", "qwen3-4b", "--out", out, "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
+	all := stdout.String() + errb.String()
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("run took %s after SIGTERM during the sustained test", took)
+	}
+	if code != 1 || !strings.Contains(all, "sustained test: interrupted; no result file written") {
+		t.Errorf("exit %d, output:\n%s", code, all)
+	}
+	calls, _ := os.ReadFile(marker)
+	if strings.Contains(string(calls), "-p 512") {
+		t.Errorf("a model was benchmarked after the interrupt:\n%s", calls)
 	}
 	if entries, _ := os.ReadDir(out); len(entries) != 0 {
 		t.Errorf("result files written: %v", entries)

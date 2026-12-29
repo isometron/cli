@@ -60,3 +60,14 @@ func TestFormatMetric(t *testing.T) {
 		}
 	}
 }
+
+func TestSustainedLine(t *testing.T) {
+	s := bench.SustainedResult{DurationS: 600.4, SustainedTPS: 30.71, DropPct: 15.9}
+	if got, want := SustainedLine(s), "Sustained writing speed: 30.7 t/s after 10 minutes (−16%)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	s = bench.SustainedResult{DurationS: 601, SustainedTPS: 150.2, DropPct: -0.2}
+	if got, want := SustainedLine(s), "Sustained writing speed: 150 t/s after 10 minutes (+0%)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

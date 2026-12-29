@@ -35,6 +35,8 @@ func TestMain(m *testing.M) {
 	servingCheck = func(context.Context, string) procs.State { return procs.Unknown }
 	// No test waits through a real 60-second cool-down; tests that care set it.
 	bench.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	// The sustained test is one run, not 10 minutes.
+	bench.SustainedDuration = 0
 	// Run in a scratch folder, so anything a test writes to a relative path
 	// (run's default isometron-results/) never lands in the source tree.
 	pkg, _ := os.Getwd()

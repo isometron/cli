@@ -112,6 +112,56 @@ const unknownBackend = "unknown"
 // depth ran.
 func New(machine hw.Machine, model spec.Model, build bench.Build, observed *bench.Observed, results []bench.DepthResult, rawLog string, sc Scrubber, now time.Time) Result {
 	s := sc.Scrub
+	h := newHeader(machine, model, build, sc, now)
+	r := Result{
+		SchemaVersion: h.SchemaVersion,
+		SpecVersion:   h.SpecVersion,
+		CLIVersion:    h.CLIVersion,
+		MeasuredAt:    h.MeasuredAt,
+		Hardware:      h.Hardware,
+		Software:      h.Software,
+		Model:         h.Model,
+		Results:       make([]DepthResult, 0, len(results)),
+		RawLog:        s(rawLog),
+	}
+	if observed != nil {
+		r.Software.Runtime.Backend = observed.Backend
+		r.Settings = &Settings{
+			GPULayersOffloaded: observed.LayersOffloaded,
+			GPULayersTotal:     observed.LayersTotal,
+			FlashAttention:     observed.FlashAttention,
+			KVCacheTypeK:       observed.TypeK,
+			KVCacheTypeV:       observed.TypeV,
+			BatchSize:          observed.Batch,
+			UBatchSize:         observed.UBatch,
+			Threads:            observed.Threads,
+			SplitMode:          observed.SplitMode,
+		}
+	}
+	for _, d := range results {
+		out := DepthResult{Depth: d.Depth, Status: d.Status}
+		if d.Status == "ok" {
+			out.PP, out.TG = toMetric(d.PP), toMetric(d.TG)
+		} else {
+			out.Reason = s(d.Reason)
+		}
+		r.Results = append(r.Results, out)
+	}
+	r.Flags, r.Warnings = Checks(machine, observed, results)
+	return r
+}
+
+// header is what every result file starts with: the run, hardware, software
+// and model blocks.
+type header struct {
+	SchemaVersion, SpecVersion, CLIVersion, MeasuredAt string
+	Hardware                                           Hardware
+	Software                                           Software
+	Model                                              Model
+}
+
+func newHeader(machine hw.Machine, model spec.Model, build bench.Build, sc Scrubber, now time.Time) header {
+	s := sc.Scrub
 	nullable := func(v string) *string {
 		if v == "" {
 			return nil
@@ -120,7 +170,7 @@ func New(machine hw.Machine, model spec.Model, build bench.Build, observed *benc
 		return &v
 	}
 
-	r := Result{
+	r := header{
 		SchemaVersion: SchemaVersion,
 		SpecVersion:   spec.Version,
 		CLIVersion:    version.Version,
@@ -156,36 +206,10 @@ func New(machine hw.Machine, model spec.Model, build bench.Build, observed *benc
 			Format:       "gguf",
 			Quantization: model.GGUF.Quantization,
 		},
-		Results: make([]DepthResult, 0, len(results)),
-		RawLog:  s(rawLog),
 	}
 	for _, g := range machine.GPUs {
 		r.Hardware.GPUs = append(r.Hardware.GPUs, GPU{Name: s(g.Name), MemoryBytes: g.MemoryBytes})
 	}
-	if observed != nil {
-		r.Software.Runtime.Backend = observed.Backend
-		r.Settings = &Settings{
-			GPULayersOffloaded: observed.LayersOffloaded,
-			GPULayersTotal:     observed.LayersTotal,
-			FlashAttention:     observed.FlashAttention,
-			KVCacheTypeK:       observed.TypeK,
-			KVCacheTypeV:       observed.TypeV,
-			BatchSize:          observed.Batch,
-			UBatchSize:         observed.UBatch,
-			Threads:            observed.Threads,
-			SplitMode:          observed.SplitMode,
-		}
-	}
-	for _, d := range results {
-		out := DepthResult{Depth: d.Depth, Status: d.Status}
-		if d.Status == "ok" {
-			out.PP, out.TG = toMetric(d.PP), toMetric(d.TG)
-		} else {
-			out.Reason = s(d.Reason)
-		}
-		r.Results = append(r.Results, out)
-	}
-	r.Flags, r.Warnings = Checks(machine, observed, results)
 	return r
 }
 
@@ -198,7 +222,7 @@ func toMetric(m *bench.Metric) *Metric {
 
 // Marshal encodes r as indented JSON without HTML escaping, so log text
 // such as "<|im_start|>" stays readable.
-func Marshal(r Result) ([]byte, error) {
+func Marshal(r any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -212,9 +236,18 @@ func Marshal(r Result) ([]byte, error) {
 // Write saves r in outDir (created if needed) as YYYYMMDD-HHMMSS_<model-id>.json,
 // using the UTC time the run started, and returns the file's path.
 func Write(r Result, outDir string) (string, error) {
-	t, err := time.Parse(time.RFC3339, r.MeasuredAt)
+	return write(r, r.MeasuredAt, r.Model.ID, outDir)
+}
+
+// WriteSustained saves r in outDir as YYYYMMDD-HHMMSS_sustained.json.
+func WriteSustained(r SustainedFile, outDir string) (string, error) {
+	return write(r, r.MeasuredAt, KindSustained, outDir)
+}
+
+func write(r any, measuredAt, suffix, outDir string) (string, error) {
+	t, err := time.Parse(time.RFC3339, measuredAt)
 	if err != nil {
-		return "", fmt.Errorf("result has an invalid measured_at %q: %w", r.MeasuredAt, err)
+		return "", fmt.Errorf("result has an invalid measured_at %q: %w", measuredAt, err)
 	}
 	b, err := Marshal(r)
 	if err != nil {
@@ -223,9 +256,78 @@ func Write(r Result, outDir string) (string, error) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(outDir, t.UTC().Format("20060102-150405")+"_"+r.Model.ID+".json")
+	path := filepath.Join(outDir, t.UTC().Format("20060102-150405")+"_"+suffix+".json")
 	if err := os.WriteFile(path, b, 0o644); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+// KindSustained marks a sustained-test result file (spec v0.2 section 5).
+const KindSustained = "sustained"
+
+// SustainedFile is the sustained test's result file: the same run, hardware,
+// software and model blocks as a model's result, and the sustained speed.
+type SustainedFile struct {
+	SchemaVersion string        `json:"schema_version"`
+	SpecVersion   string        `json:"spec_version"`
+	CLIVersion    string        `json:"cli_version"`
+	MeasuredAt    string        `json:"measured_at"`
+	Kind          string        `json:"kind"`
+	Hardware      Hardware      `json:"hardware"`
+	Software      Software      `json:"software"`
+	Model         Model         `json:"model"`
+	Sustained     SustainedData `json:"sustained"`
+	Flags         []string      `json:"flags"`
+	Warnings      []string      `json:"warnings"`
+	RawLog        string        `json:"raw_log"`
+}
+
+// SustainedData is the sustained test's outcome. DropPct is how much slower
+// the last minute was than the first, in percent (negative if faster).
+type SustainedData struct {
+	DurationS      float64           `json:"duration_s"`
+	SustainedTPS   float64           `json:"sustained_tps"`
+	FirstMinuteTPS float64           `json:"first_minute_tps"`
+	DropPct        float64           `json:"drop_pct"`
+	Samples        []SustainedSample `json:"samples"`
+}
+
+// SustainedSample is one run's TG speed and when it ended (seconds from the start).
+type SustainedSample struct {
+	OffsetS float64 `json:"offset_s"`
+	TPS     float64 `json:"tps"`
+}
+
+// NewSustained assembles the sustained test's result file, scrubbed like New.
+func NewSustained(machine hw.Machine, model spec.Model, build bench.Build, st bench.SustainedResult, sc Scrubber, now time.Time) SustainedFile {
+	h := newHeader(machine, model, build, sc, now)
+	r := SustainedFile{
+		SchemaVersion: h.SchemaVersion,
+		SpecVersion:   h.SpecVersion,
+		CLIVersion:    h.CLIVersion,
+		MeasuredAt:    h.MeasuredAt,
+		Kind:          KindSustained,
+		Hardware:      h.Hardware,
+		Software:      h.Software,
+		Model:         h.Model,
+		Sustained: SustainedData{
+			DurationS:      st.DurationS,
+			SustainedTPS:   st.SustainedTPS,
+			FirstMinuteTPS: st.FirstMinuteTPS,
+			DropPct:        st.DropPct,
+			Samples:        make([]SustainedSample, 0, len(st.Samples)),
+		},
+		RawLog: sc.Scrub(st.RawLog),
+	}
+	for _, x := range st.Samples {
+		r.Sustained.Samples = append(r.Sustained.Samples, SustainedSample{OffsetS: x.OffsetS, TPS: x.TPS})
+	}
+	if st.Observed != nil {
+		r.Software.Runtime.Backend = st.Observed.Backend
+	}
+	// Only the backend is known without -v, so cpu_fallback here means the
+	// CPU backend on a machine with a GPU.
+	r.Flags, r.Warnings = Checks(machine, st.Observed, nil)
+	return r
 }

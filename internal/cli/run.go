@@ -53,7 +53,11 @@ type runOptions struct {
 	yes           bool
 	submit        bool
 	url           string
+	noSustained   bool
 }
+
+// detectMachine is hw.Detect, a variable so tests can choose the machine.
+var detectMachine = hw.Detect
 
 func runRun(args []string, stdout, stderr io.Writer) int {
 	var o runOptions
@@ -67,6 +71,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.yes, "yes", false, "answer every question with its default (for scripts)")
 	fs.BoolVar(&o.submit, "submit", false, "submit the results to the platform when done, without asking")
 	fs.StringVar(&o.url, "url", "", "platform address for submitting (env ISOMETRON_API_URL; default "+defaultAPIURL+")")
+	fs.BoolVar(&o.noSustained, "no-sustained", false, "skip the 10-minute sustained test")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -90,7 +95,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	machine, err := hw.Detect()
+	machine, err := detectMachine()
 	if err != nil {
 		fmt.Fprintf(stderr, "Could not detect this machine: %v\n", err)
 		return 1
@@ -125,9 +130,14 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 1
 	}
+	sustainedModel, runSustained := sustainedModelFor(o, machine, stdout)
+	downloads := models
+	if runSustained && !slices.ContainsFunc(models, func(m spec.Model) bool { return m.ID == sustainedModel.ID }) {
+		downloads = append([]spec.Model{sustainedModel}, models...)
+	}
 	cacheDir := modelfiles.ModelsCacheDir()
 	if free, ok := modelfiles.FreeBytes(cacheDir); ok {
-		if w := diskSpaceWarning(modelfiles.DownloadSize(models, o.modelsDir), free, cacheDir); w != "" {
+		if w := diskSpaceWarning(modelfiles.DownloadSize(downloads, o.modelsDir), free, cacheDir); w != "" {
 			fmt.Fprint(stdout, w)
 		}
 	}
@@ -155,6 +165,22 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		notes = append(notes, otherServerNote(servers))
 	}
 	failed := false
+	var sustainedLine string
+	if runSustained {
+		file, line, ok := sustained(ctx, o, machine, build, benchPath, sustainedModel, scrubber, stdout, stderr)
+		if ctx.Err() != nil {
+			fmt.Fprintln(stderr, "sustained test: interrupted; no result file written")
+			offerSubmit(o, nil, true, stdout)
+			return 1
+		}
+		if !ok {
+			failed = true
+		}
+		if file != "" {
+			written = append(written, file)
+		}
+		sustainedLine = line
+	}
 	for _, m := range models {
 		path, err := prepareModel(ctx, m, o.modelsDir, stdout)
 		if interrupted(m.ID) {
@@ -214,9 +240,17 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		rows = append(rows, row)
 	}
 
-	if len(rows) > 0 {
+	if len(rows) > 0 || sustainedLine != "" {
 		fmt.Fprintln(stdout)
-		fmt.Fprint(stdout, summary.Table(machine, build, rows))
+		if len(rows) > 0 {
+			fmt.Fprint(stdout, summary.Table(machine, build, rows))
+		}
+		if sustainedLine != "" {
+			if len(rows) > 0 {
+				fmt.Fprintln(stdout)
+			}
+			fmt.Fprintln(stdout, sustainedLine)
+		}
 		for _, n := range notes {
 			fmt.Fprintln(stdout, "Warning: "+n)
 		}
@@ -227,6 +261,63 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// sustainedModelID is the model the sustained test uses (spec v0.2 section 5).
+const sustainedModelID = "qwen3-4b"
+
+// sustainedModelFor says whether the sustained test runs, and with which
+// model: not with --no-sustained, and not on a machine its model won't fit.
+func sustainedModelFor(o runOptions, machine hw.Machine, stdout io.Writer) (spec.Model, bool) {
+	if o.noSustained {
+		return spec.Model{}, false
+	}
+	m, ok := spec.ByID(sustainedModelID)
+	if !ok {
+		return spec.Model{}, false
+	}
+	if !fit.Fits(m, fit.UsableMemory(machine)) {
+		fmt.Fprintf(stdout, "Skipping the sustained test: %s likely won't fit on this machine.\n", m.ID)
+		return spec.Model{}, false
+	}
+	return m, true
+}
+
+// sustained runs the sustained test (after the cool-down) and writes its
+// result file. It returns the file written ("" if none), the summary line
+// ("" if none), and false when it failed. The caller checks ctx for Ctrl-C.
+func sustained(ctx context.Context, o runOptions, machine hw.Machine, build bench.Build, benchPath string, m spec.Model, sc result.Scrubber, stdout, stderr io.Writer) (file, line string, ok bool) {
+	path, err := prepareModel(ctx, m, o.modelsDir, stdout)
+	if ctx.Err() != nil {
+		return "", "", false
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "sustained test: %s: %v\n", m.ID, err)
+		return "", "", false
+	}
+	fmt.Fprintf(stdout, "Sustained test: cooling down (%d s)\n", int(bench.Cooldown.Seconds()))
+	if bench.Sleep(ctx, bench.Cooldown) != nil {
+		return "", "", false
+	}
+	started := time.Now()
+	fmt.Fprintf(stdout, "Sustained test: 10 minutes of writing with %s (started %s)\n", m.ID, started.Format("15:04"))
+	st, err := bench.Sustained(ctx, benchPath, path, bench.SustainedDuration)
+	if ctx.Err() != nil {
+		return "", "", false
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return "", "", false
+	}
+	r := result.NewSustained(machine, m, build, st, sc, started)
+	file, err = result.WriteSustained(r, o.out)
+	if err != nil {
+		fmt.Fprintf(stderr, "sustained test: writing result: %v\n", err)
+		return "", "", false
+	}
+	line = summary.SustainedLine(st)
+	fmt.Fprintf(stdout, "%s; saved %s\n", line, file)
+	return file, line, true
 }
 
 // runNotes are the warnings about one model repeated under the summary table,

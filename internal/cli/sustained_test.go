@@ -1,0 +1,172 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/isometron/cli/internal/hw"
+	"github.com/isometron/cli/internal/spec"
+)
+
+// fakeModel makes run use a file named after each model, in a temp folder,
+// as its verified copy, without hashing or downloading. It returns the IDs of
+// the models run asked for, in order.
+func fakeModel(t *testing.T) *[]string {
+	t.Helper()
+	dir := t.TempDir()
+	var asked []string
+	old := prepareModel
+	prepareModel = func(_ context.Context, m spec.Model, _ string, _ io.Writer) (string, error) {
+		asked = append(asked, m.ID)
+		return filepath.Join(dir, m.GGUF.File), nil
+	}
+	t.Cleanup(func() { prepareModel = old })
+	return &asked
+}
+
+// m4Machine makes run see an M4 MacBook Air with 16 GB, so which models fit
+// doesn't depend on the machine running the tests.
+func m4Machine(t *testing.T) {
+	t.Helper()
+	old := detectMachine
+	detectMachine = func() (hw.Machine, error) {
+		return hw.Machine{OSFamily: "darwin", OS: "macOS", OSVersion: "27.2.1", CPU: "Apple M4", AppleChip: "Apple M4", RAMBytes: 16 << 30}, nil
+	}
+	t.Cleanup(func() { detectMachine = old })
+}
+
+// benchScript writes a llama-bench stand-in reporting the pinned build that
+// runs body for a benchmark.
+func benchScript(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "llama-bench")
+	script := `#!/bin/sh
+if [ "$1" = "--help" ]; then echo "  -d, --n-depth <n>"; exit 0; fi
+if [ "$1" = "--version" ]; then echo "version: 1.2.0 (build 13368, commit 0123abc)" >&2; exit 0; fi
+` + body
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// workingBench is a llama-bench stand-in that answers both the sustained test
+// (-p 0) and a normal depth, logging each call's arguments to the returned file.
+func workingBench(t *testing.T) (bin, calls string) {
+	t.Helper()
+	calls = filepath.Join(t.TempDir(), "calls")
+	const settings = `"backends":"MTL,BLAS","n_batch":2048,"n_ubatch":512,"n_threads":4,"type_k":"f16","type_v":"f16","split_mode":"layer"`
+	pp := `{"n_prompt":512,"n_gen":0,` + settings + `,"samples_ts":[300,310,316,317,316,318,317]}`
+	tg := `{"n_prompt":0,"n_gen":128,` + settings + `,"samples_ts":[35,36,36.3,36.2,36.4,36.3,36.3]}`
+	sus := `{"n_prompt":0,"n_gen":128,` + settings + `,"samples_ts":[36.5]}`
+	bin = benchScript(t, `echo "$@" >> "`+calls+`"
+case " $* " in
+*" -p 0 "*) echo '[`+sus+`]' ;;
+*) echo '[`+pp+`,`+tg+`]'; echo "load_tensors: offloaded 37/37 layers to GPU" >&2; echo "llama_context: flash_attn = enabled" >&2 ;;
+esac
+`)
+	return bin, calls
+}
+
+func callLines(t *testing.T, calls string) []string {
+	t.Helper()
+	b, _ := os.ReadFile(calls)
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// Spec v0.2 section 4: the sustained test runs first, after the pause, and
+// is saved as its own result file.
+func TestSustainedRunsFirst(t *testing.T) {
+	noNetwork(t)
+	m4Machine(t)
+	fakeModel(t)
+	bin, calls := workingBench(t)
+	out := filepath.Join(t.TempDir(), "results")
+	var stdout, errb bytes.Buffer
+	code := Main([]string{"run", "--yes", "--models", "qwen3-4b", "--out", out, "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
+	all := stdout.String() + errb.String()
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, all)
+	}
+	lines := callLines(t, calls)
+	if len(lines) != 4 || !strings.Contains(lines[0], " -p 0 -n 128 -d 0 -r 1 ") || !strings.Contains(lines[1], " -p 512 ") {
+		t.Errorf("llama-bench calls, want the sustained test first then 3 depths:\n%s", strings.Join(lines, "\n"))
+	}
+	cool := strings.Index(all, "Sustained test: cooling down (60 s)")
+	started := strings.Index(all, "Sustained test: 10 minutes of writing with qwen3-4b")
+	model := strings.Index(all, "qwen3-4b: cooling down (60 s) before depth 0")
+	if cool < 0 || started < cool || model < started {
+		t.Errorf("want the pause, then the sustained test, then the model:\n%s", all)
+	}
+	if !strings.Contains(all, "Sustained writing speed: 36.5 t/s after") {
+		t.Errorf("no sustained line in the summary:\n%s", all)
+	}
+	var names []string
+	entries, _ := os.ReadDir(out)
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	hasSuffix := func(suffix string) bool {
+		return slices.ContainsFunc(names, func(n string) bool { return strings.HasSuffix(n, suffix) })
+	}
+	if len(names) != 2 || !hasSuffix("_qwen3-4b.json") || !hasSuffix("_sustained.json") {
+		t.Errorf("result files = %v, want a qwen3-4b file and a sustained file", names)
+	}
+}
+
+// Review focus 4: --models without qwen3-4b still runs the sustained test,
+// getting qwen3-4b (downloading it if needed) first.
+func TestSustainedNeedsQwen4BEvenWhenNotSelected(t *testing.T) {
+	noNetwork(t)
+	m4Machine(t)
+	asked := fakeModel(t)
+	bin, calls := workingBench(t)
+	var stdout, errb bytes.Buffer
+	code := Main([]string{"run", "--yes", "--models", "qwen3.5-9b", "--out", filepath.Join(t.TempDir(), "r"), "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, stdout.String(), errb.String())
+	}
+	if !slices.Equal(*asked, []string{"qwen3-4b", "qwen3.5-9b"}) {
+		t.Errorf("models prepared = %v, want qwen3-4b (sustained) then qwen3.5-9b", *asked)
+	}
+	lines := callLines(t, calls)
+	if !strings.Contains(lines[0], "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf -p 0 ") {
+		t.Errorf("sustained test didn't use qwen3-4b: %s", lines[0])
+	}
+}
+
+func TestNoSustainedFlag(t *testing.T) {
+	noNetwork(t)
+	m4Machine(t)
+	asked := fakeModel(t)
+	bin, calls := workingBench(t)
+	out := filepath.Join(t.TempDir(), "r")
+	var stdout, errb bytes.Buffer
+	code := Main([]string{"run", "--yes", "--no-sustained", "--models", "qwen3.5-9b", "--out", out, "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, stdout.String(), errb.String())
+	}
+	if !slices.Equal(*asked, []string{"qwen3.5-9b"}) {
+		t.Errorf("models prepared = %v, want only qwen3.5-9b", *asked)
+	}
+	for _, l := range callLines(t, calls) {
+		if strings.Contains(l, " -p 0 ") {
+			t.Errorf("sustained test ran with --no-sustained: %s", l)
+		}
+	}
+	if strings.Contains(stdout.String(), "Sustained test") || strings.Contains(stdout.String(), "Sustained writing") {
+		t.Errorf("sustained output with --no-sustained:\n%s", stdout.String())
+	}
+	entries, _ := os.ReadDir(out)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), "sustained") {
+			t.Errorf("wrote %s with --no-sustained", e.Name())
+		}
+	}
+}

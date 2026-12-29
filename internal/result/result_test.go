@@ -322,3 +322,23 @@ func TestGenericNamesAreNotUsers(t *testing.T) {
 		t.Errorf("home not scrubbed: %q", got)
 	}
 }
+
+func TestWriteSustainedFile(t *testing.T) {
+	st := bench.SustainedResult{DurationS: 600, SustainedTPS: 30.7, FirstMinuteTPS: 36.5, DropPct: 15.9,
+		Samples: []bench.SustainedSample{{OffsetS: 4.1, TPS: 36.5}, {OffsetS: 600.2, TPS: 30.7}},
+		Observed: &bench.Observed{Backend: "Metal"}, RawLog: "=== llama-bench -m /Users/dylan/q.gguf"}
+	r := NewSustained(m4, qwen4b(t), build, st, Scrubber{Homes: []string{"/Users/dylan"}}, measure)
+	path, err := WriteSustained(r, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(path) != "20261206-200102_sustained.json" {
+		t.Errorf("file = %s", filepath.Base(path))
+	}
+	b, _ := os.ReadFile(path)
+	for _, want := range []string{`"kind": "sustained"`, `"sustained_tps": 30.7`, `"offset_s": 600.2`, `"backend": "Metal"`, `"id": "qwen3-4b"`, `-m ~/q.gguf`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("sustained file lacks %s:\n%s", want, b)
+		}
+	}
+}

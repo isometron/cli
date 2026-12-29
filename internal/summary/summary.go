@@ -3,6 +3,7 @@ package summary
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"text/tabwriter"
 
@@ -73,4 +74,24 @@ func FormatMetric(m *bench.Metric) string {
 		return fmt.Sprintf("%.0f ± %.0f", m.MedianTPS, m.StddevTPS)
 	}
 	return fmt.Sprintf("%.1f ± %.1f", m.MedianTPS, m.StddevTPS)
+}
+
+// formatTPS shows a speed like FormatMetric does, without the ±.
+func formatTPS(v float64) string {
+	if v >= 100 {
+		return fmt.Sprintf("%.0f", v)
+	}
+	return fmt.Sprintf("%.1f", v)
+}
+
+// SustainedLine is the summary's line for the sustained test, e.g.
+// "Sustained writing speed: 30.7 t/s after 10 minutes (−16%)".
+func SustainedLine(s bench.SustainedResult) string {
+	change := -s.DropPct
+	sign := "+"
+	if math.Round(change) < 0 {
+		sign = "−"
+	}
+	return fmt.Sprintf("Sustained writing speed: %s t/s after %d minutes (%s%.0f%%)",
+		formatTPS(s.SustainedTPS), int(math.Round(s.DurationS/60)), sign, math.Abs(change))
 }
