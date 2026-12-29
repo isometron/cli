@@ -131,7 +131,7 @@
       "properties": {
         "median_tps": {"type": "number", "minimum": 0},
         "stddev_tps": {"type": "number", "minimum": 0},
-        "samples_tps": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"type": "number", "minimum": 0}}
+        "samples_tps": {"type": "array", "minItems": 7, "maxItems": 7, "items": {"type": "number", "minimum": 0}}
       }
     },
     "depth_result": {

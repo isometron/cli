@@ -156,7 +156,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	}
 	failed := false
 	for _, m := range models {
-		path, err := prepare(ctx, m, o.modelsDir, stdout)
+		path, err := prepareModel(ctx, m, o.modelsDir, stdout)
 		if interrupted(m.ID) {
 			failed = true
 			break
@@ -177,7 +177,10 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 			}
 			fmt.Fprintln(stdout, progressLine(m.ID, depth, done, now, now.Sub(depthStarted)))
 		}
-		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, progress)
+		cooling := func(depth int, pause time.Duration) {
+			fmt.Fprintln(stdout, coolingLine(m.ID, depth, pause))
+		}
+		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, bench.Options{Progress: progress, Cooling: cooling})
 		if interrupted(m.ID) {
 			failed = true
 			break
@@ -234,7 +237,7 @@ func runNotes(modelID string, flags, warnings []string) []string {
 		notes = append(notes, fmt.Sprintf("%s: did not run fully on the GPU (flagged %s; it won't be compared)", modelID, result.FlagCPUFallback))
 	}
 	if slices.Contains(warnings, result.WarnUnstable) {
-		notes = append(notes, fmt.Sprintf("%s: unstable (a metric varied by more than 10%% across the 5 runs; close other apps and run again)", modelID))
+		notes = append(notes, fmt.Sprintf("%s: unstable (a metric varied by more than 10%% across repeats 3-7; close other apps and run again)", modelID))
 	}
 	return notes
 }
@@ -368,6 +371,11 @@ func checkForUpdate(o runOptions, stdout io.Writer) bool {
 	return false
 }
 
+// coolingLine announces the pause before a depth (spec v0.2 section 4).
+func coolingLine(modelID string, depth int, pause time.Duration) string {
+	return fmt.Sprintf("%s: cooling down (%d s) before depth %s", modelID, int(pause.Seconds()), summary.DepthLabel(depth))
+}
+
 // progressLine is one line of per-depth progress: a start (done == nil) or a result.
 func progressLine(modelID string, depth int, done *bench.DepthResult, now time.Time, took time.Duration) string {
 	label := summary.DepthLabel(depth)
@@ -438,6 +446,9 @@ func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Mo
 	}
 	return chosen, nil
 }
+
+// prepareModel is prepare, a variable so tests can supply a model file.
+var prepareModel = prepare
 
 // prepare finds a verified copy of the model's file or downloads it.
 func prepare(ctx context.Context, m spec.Model, modelsDir string, stdout io.Writer) (string, error) {

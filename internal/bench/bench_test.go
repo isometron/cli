@@ -35,6 +35,94 @@ const fakeHelp = `if [ "$1" = "--help" ]; then echo "  -d, --n-depth <n>   (defa
 if [ "$1" = "--version" ]; then echo "version: 1.1.1-dev (build 13041, commit 56354d960)" >&2; exit 0; fi
 `
 
+func TestMain(m *testing.M) {
+	// No test waits a real minute: tests that care about the pause set Sleep.
+	Sleep = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
+	os.Exit(m.Run())
+}
+
+// Spec v0.2 section 4: of 7 repeats, the first 2 are warm-up: kept, but left
+// out of the median and standard deviation (the Mac's 32K PP ramp).
+func TestStatsDiscardFirstTwo(t *testing.T) {
+	samples := []float64{44.9, 60.6, 70.0, 70.0, 70.6, 70.3, 70.5}
+	m := NewMetric(samples)
+	if m.MedianTPS != 70.3 {
+		t.Errorf("median = %v, want 70.3 (repeats 3-7)", m.MedianTPS)
+	}
+	if want := SampleStddev(samples[2:]); m.StddevTPS != want || m.StddevTPS > 0.5 {
+		t.Errorf("stddev = %v, want %v (repeats 3-7)", m.StddevTPS, want)
+	}
+	if len(m.SamplesTPS) != 7 || m.SamplesTPS[0] != 44.9 {
+		t.Errorf("samples = %v, want all 7 kept in order", m.SamplesTPS)
+	}
+}
+
+// A 60-second pause comes before each depth that runs; depths skipped
+// without running get none.
+func TestCooldownBeforeEachDepth(t *testing.T) {
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/ok.json"`)
+	var events []string
+	old := Sleep
+	Sleep = func(ctx context.Context, d time.Duration) error {
+		events = append(events, fmt.Sprintf("sleep %s", d))
+		return nil
+	}
+	t.Cleanup(func() { Sleep = old })
+	opt := Options{
+		Progress: func(depth int, done *DepthResult) {
+			if done == nil {
+				events = append(events, fmt.Sprintf("%d start", depth))
+			} else {
+				events = append(events, fmt.Sprintf("%d %s", depth, done.Status))
+			}
+		},
+		Cooling: func(depth int, d time.Duration) { events = append(events, fmt.Sprintf("%d cooling %s", depth, d)) },
+	}
+	if _, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, opt); err != nil {
+		t.Fatal(err)
+	}
+	want := "0 cooling 1m0s,sleep 1m0s,0 start,0 ok," +
+		"8192 cooling 1m0s,sleep 1m0s,8192 start,8192 ok," +
+		"32768 cooling 1m0s,sleep 1m0s,32768 start,32768 ok"
+	if got := strings.Join(events, ","); got != want {
+		t.Errorf("events = %s\nwant     %s", got, want)
+	}
+
+	events = nil
+	RunModel(context.Background(), bin, "/m.gguf", 8192, opt)
+	want = "0 cooling 1m0s,sleep 1m0s,0 start,0 ok,8192 did_not_fit,32768 did_not_fit"
+	if got := strings.Join(events, ","); got != want {
+		t.Errorf("with max context 8192: events = %s\nwant %s", got, want)
+	}
+}
+
+// Review focus 1: Ctrl-C during the pause stops at once, before llama-bench
+// starts, and RunModel says it was cancelled (so no result file is written).
+func TestInterruptDuringCooldownStops(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "calls")
+	bin := fakeBench(t, fakeHelp+`echo run >> "`+marker+`"`)
+	old := Sleep
+	Sleep = sleepContext // the real pause, cut short by the context
+	t.Cleanup(func() { Sleep = old })
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start := time.Now()
+	results, _, _, err := RunModel(ctx, bin, "/m.gguf", 262144, Options{})
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("RunModel took %s after Ctrl-C during the 60 s pause, want prompt", took)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if len(results) != 0 {
+		t.Errorf("results = %+v, want none", results)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("llama-bench started after Ctrl-C during the pause")
+	}
+}
+
 func TestMedianAndStddev(t *testing.T) {
 	xs := []float64{6863.1, 7147.55, 7136.37, 7115.79, 7237.21}
 	if got := Median(xs); got != 7136.37 {
@@ -53,8 +141,8 @@ func TestParseBenchJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pp.SamplesTPS) != 5 || len(tg.SamplesTPS) != 5 {
-		t.Fatalf("want 5 samples each, got %d and %d", len(pp.SamplesTPS), len(tg.SamplesTPS))
+	if len(pp.SamplesTPS) != 7 || len(tg.SamplesTPS) != 7 {
+		t.Fatalf("want 7 samples each, got %d and %d", len(pp.SamplesTPS), len(tg.SamplesTPS))
 	}
 	if pp.MedianTPS < 300 || pp.MedianTPS > 330 {
 		t.Errorf("PP median = %v, want ~312", pp.MedianTPS)
@@ -192,7 +280,7 @@ func TestPinnedBuildMatchesScript(t *testing.T) {
 func TestRunModelOK(t *testing.T) {
 	dir, _ := filepath.Abs("testdata")
 	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/ok.json"; cat "`+dir+`/ok.log" >&2`)
-	results, obs, raw, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	results, obs, raw, err := RunModel(context.Background(), bin, "/m.gguf", 262144, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +304,7 @@ func TestMaxContextPrecheck(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "called")
 	dir, _ := filepath.Abs("testdata")
 	bin := fakeBench(t, fakeHelp+`echo "$@" >> "`+marker+`"; cat "`+dir+`/ok.json"`)
-	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 8192, nil)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 8192, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +325,7 @@ func TestMaxContextPrecheck(t *testing.T) {
 func TestRunModelOutOfMemoryIsDidNotFit(t *testing.T) {
 	dir, _ := filepath.Abs("testdata")
 	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/oom.log" >&2; exit 1`)
-	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +338,7 @@ func TestRunModelOutOfMemoryIsDidNotFit(t *testing.T) {
 
 func TestNonOOMFailureIsError(t *testing.T) {
 	bin := fakeBench(t, fakeHelp+`echo "error: failed to load model" >&2; exit 3`)
-	results, obs, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	results, obs, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +357,7 @@ func TestNonOOMFailureIsError(t *testing.T) {
 func TestCrashNamesSignalAndErrorLine(t *testing.T) {
 	dir, _ := filepath.Abs("testdata")
 	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/cuda-illegal-access.log" >&2; kill -ABRT $$`)
-	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +401,7 @@ func TestRunModelReportsProgress(t *testing.T) {
 			events = append(events, fmt.Sprintf("%d %s", depth, done.Status))
 		}
 	}
-	if _, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, progress); err != nil {
+	if _, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, Options{Progress: progress}); err != nil {
 		t.Fatal(err)
 	}
 	want := "0 start,0 ok,8192 start,8192 ok,32768 start,32768 ok"
@@ -322,7 +410,7 @@ func TestRunModelReportsProgress(t *testing.T) {
 	}
 
 	events = nil
-	RunModel(context.Background(), bin, "/m.gguf", 8192, progress)
+	RunModel(context.Background(), bin, "/m.gguf", 8192, Options{Progress: progress})
 	want = "0 start,0 ok,8192 did_not_fit,32768 did_not_fit"
 	if got := strings.Join(events, ","); got != want {
 		t.Errorf("with max context 8192: events = %s, want %s (skipped depths report only their result)", got, want)
@@ -333,7 +421,7 @@ func TestRunModelReportsProgress(t *testing.T) {
 // SIGKILL and no message; that depth did not fit (seen at 32K on an 8 GB Pi 5).
 func TestKilledBySystemIsDidNotFit(t *testing.T) {
 	bin := fakeBench(t, fakeHelp+`kill -KILL $$`)
-	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, nil)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +438,7 @@ func TestCancelledRunIsNotDidNotFit(t *testing.T) {
 	bin := fakeBench(t, fakeHelp+`exec sleep 5`)
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(300*time.Millisecond, cancel)
-	results, _, _, _ := RunModel(ctx, bin, "/m.gguf", 262144, nil)
+	results, _, _, _ := RunModel(ctx, bin, "/m.gguf", 262144, Options{})
 	for _, r := range results {
 		if r.Status == "did_not_fit" {
 			t.Errorf("depth %d = %+v: a cancelled run must not be recorded as did_not_fit", r.Depth, r)
@@ -364,7 +452,7 @@ func TestCancelStopsLaterDepths(t *testing.T) {
 	bin := fakeBench(t, fakeHelp+`echo run >> "`+marker+`"; exec sleep 5`)
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(300*time.Millisecond, cancel)
-	_, _, _, err := RunModel(ctx, bin, "/m.gguf", 262144, nil)
+	_, _, _, err := RunModel(ctx, bin, "/m.gguf", 262144, Options{})
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}

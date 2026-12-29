@@ -4,12 +4,17 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/isometron/cli/internal/bench"
+	"github.com/isometron/cli/internal/spec"
 )
 
 // `kill <pid>` (SIGTERM, e.g. stopping a nohup run) stops the run like Ctrl-C:
@@ -47,5 +52,72 @@ func TestSIGTERMStopsRunCleanly(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("run did not stop within 10s of SIGTERM")
+	}
+}
+
+// fakeModel makes run use path as the verified model file for every model,
+// without hashing or downloading.
+func fakeModel(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "model.gguf")
+	old := prepareModel
+	prepareModel = func(context.Context, spec.Model, string, io.Writer) (string, error) { return path, nil }
+	t.Cleanup(func() { prepareModel = old })
+	return path
+}
+
+// benchScript writes a llama-bench stand-in reporting the pinned build that
+// runs body for a benchmark.
+func benchScript(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "llama-bench")
+	script := `#!/bin/sh
+if [ "$1" = "--help" ]; then echo "  -d, --n-depth <n>"; exit 0; fi
+if [ "$1" = "--version" ]; then echo "version: 1.2.0 (build 13368, commit 0123abc)" >&2; exit 0; fi
+` + body
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Review focus 1: Ctrl-C (here SIGTERM) during the 60-second pause stops the
+// run promptly; llama-bench never starts and no result file is written.
+func TestInterruptDuringCooldownWritesNothing(t *testing.T) {
+	noNetwork(t)
+	fakeModel(t)
+	marker := filepath.Join(t.TempDir(), "calls")
+	bin := benchScript(t, `echo run >> "`+marker+`"; exit 1`)
+	old := bench.Sleep
+	bench.Sleep = func(ctx context.Context, d time.Duration) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(d):
+			return nil
+		}
+	}
+	t.Cleanup(func() { bench.Sleep = old })
+
+	out := filepath.Join(t.TempDir(), "results")
+	time.AfterFunc(300*time.Millisecond, func() { _ = syscall.Kill(os.Getpid(), syscall.SIGTERM) })
+	var stdout, errb bytes.Buffer
+	start := time.Now()
+	code := Main([]string{"run", "--yes", "--models", "qwen3-4b", "--out", out, "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
+	all := stdout.String() + errb.String()
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("run took %s after SIGTERM during the pause", took)
+	}
+	if code != 1 || !strings.Contains(all, "qwen3-4b: interrupted; no result file written") {
+		t.Errorf("exit %d, output:\n%s", code, all)
+	}
+	if !strings.Contains(all, "cooling down (60 s)") {
+		t.Errorf("no cool-down line:\n%s", all)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("llama-bench started after the interrupt")
+	}
+	if entries, _ := os.ReadDir(out); len(entries) != 0 {
+		t.Errorf("result files written: %v", entries)
 	}
 }

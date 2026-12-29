@@ -145,6 +145,12 @@ func TestProgressLines(t *testing.T) {
 	}
 }
 
+func TestCoolingLine(t *testing.T) {
+	if got, want := coolingLine("qwen3-4b", 8192, 60*time.Second), "qwen3-4b: cooling down (60 s) before depth 8K"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestDiskSpaceWarning(t *testing.T) {
 	w := diskSpaceWarning(50.2e9, 18.1e9, "/root/.cache/isometron/models")
 	for _, want := range []string{"50.2 GB", "18.1 GB", "/root/.cache/isometron/models", "--models"} {
@@ -185,7 +191,7 @@ func TestRunNotesRepeatCPUFallback(t *testing.T) {
 	got := runNotes("qwen3-4b", []string{"cpu_fallback"}, []string{"unstable"})
 	want := []string{
 		"qwen3-4b: did not run fully on the GPU (flagged cpu_fallback; it won't be compared)",
-		"qwen3-4b: unstable (a metric varied by more than 10% across the 5 runs; close other apps and run again)",
+		"qwen3-4b: unstable (a metric varied by more than 10% across repeats 3-7; close other apps and run again)",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("runNotes = %q, want %q", got, want)

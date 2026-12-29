@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/isometron/cli/internal/spec"
 )
@@ -87,11 +88,38 @@ type DepthResult struct {
 // model's max context) reports only its result.
 type Progress func(depth int, done *DepthResult)
 
-// RunModel runs llama-bench once per spec depth. observed is nil when no depth
-// ran successfully. rawLog holds each command and its full stderr. err is only
-// for failures that prevent running at all. progress may be nil.
-func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, progress Progress) (results []DepthResult, observed *Observed, rawLog string, err error) {
+// Cooldown is the pause before each depth (spec v0.2 section 4).
+var Cooldown = 60 * time.Second
+
+// Sleep waits for d or until ctx is done, returning ctx's error then. Tests
+// replace it so no test waits a real minute.
+var Sleep = sleepContext
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// Options are RunModel's optional callbacks; any may be nil.
+type Options struct {
+	Progress Progress
+	// Cooling is called before the pause that precedes a depth.
+	Cooling func(depth int, pause time.Duration)
+}
+
+// RunModel runs llama-bench once per spec depth, after a Cooldown pause.
+// observed is nil when no depth ran successfully. rawLog holds each command
+// and its full stderr. err is only for failures that prevent running at all,
+// including the context ending (Ctrl-C), during a pause or a run.
+func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, opt Options) (results []DepthResult, observed *Observed, rawLog string, err error) {
 	var raw strings.Builder
+	progress := opt.Progress
 	report := func(r DepthResult) {
 		results = append(results, r)
 		if progress != nil {
@@ -102,6 +130,12 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		if depth+spec.PromptTokens+spec.GenTokens > maxContext {
 			report(DepthResult{Depth: depth, Status: "did_not_fit", Reason: "exceeds model max context"})
 			continue
+		}
+		if opt.Cooling != nil {
+			opt.Cooling(depth, Cooldown)
+		}
+		if err := Sleep(ctx, Cooldown); err != nil {
+			return nil, nil, raw.String(), err
 		}
 		if progress != nil {
 			progress(depth, nil)

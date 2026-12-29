@@ -22,8 +22,9 @@ import (
 	"github.com/isometron/cli/internal/spec"
 )
 
-// Metric is one measured speed: median and sample standard deviation of the
-// samples, in tokens per second.
+// Metric is one measured speed in tokens per second: every repeat in
+// SamplesTPS, and the median and sample standard deviation of the repeats
+// after the warm-up (spec v0.2 section 4: repeats 3-7 of 7).
 type Metric struct {
 	MedianTPS  float64
 	StddevTPS  float64
@@ -82,8 +83,26 @@ func ParseBenchJSON(stdout []byte) (pp, tg Metric, settings Observed, err error)
 	return pp, tg, settings, nil
 }
 
-func metric(samples []float64) Metric {
-	return Metric{MedianTPS: Median(samples), StddevTPS: SampleStddev(samples), SamplesTPS: samples}
+func metric(samples []float64) Metric { return NewMetric(samples) }
+
+// NewMetric keeps every sample and computes the median and standard
+// deviation over Kept(samples).
+func NewMetric(samples []float64) Metric {
+	kept := Kept(samples)
+	return Metric{MedianTPS: Median(kept), StddevTPS: SampleStddev(kept), SamplesTPS: samples}
+}
+
+// KeptFrom is the first repeat (counting from 1) that counts towards the
+// median and standard deviation.
+const KeptFrom = spec.WarmupRepeats + 1
+
+// Kept returns the repeats after the warm-up. A run with no more repeats than
+// the warm-up (not the standard -r 7) keeps them all rather than none.
+func Kept(samples []float64) []float64 {
+	if len(samples) <= spec.WarmupRepeats {
+		return samples
+	}
+	return samples[spec.WarmupRepeats:]
 }
 
 // normalizeBackend turns llama-bench's backend list (e.g. "MTL,BLAS") into
