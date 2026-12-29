@@ -1,0 +1,133 @@
+{
+  "schema_version": "0.1",
+  "spec_version": "0.1",
+  "cli_version": "dev",
+  "measured_at": "2026-12-07T02:54:33Z",
+  "hardware": {
+    "os_family": "darwin",
+    "cpu": "Apple M4",
+    "ram_bytes": 17179869184,
+    "apple_chip": "Apple M4",
+    "board": null,
+    "gpus": []
+  },
+  "software": {
+    "os": "macOS",
+    "os_version": "26.6.2",
+    "kernel": null,
+    "gpu_driver": null,
+    "cuda_version": null,
+    "runtime": {
+      "name": "llama.cpp",
+      "version": "1.1.1-dev",
+      "build_number": 13041,
+      "build_commit": "56354d960",
+      "backend": "Metal"
+    }
+  },
+  "model": {
+    "id": "qwen3-4b",
+    "repository": "bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF",
+    "revision": "ae44f08e1392f39c0e474af10c3ff8355c8b6688",
+    "file": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+    "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e",
+    "format": "gguf",
+    "quantization": "Q4_K_M"
+  },
+  "settings": {
+    "gpu_layers_offloaded": 37,
+    "gpu_layers_total": 37,
+    "flash_attention": true,
+    "kv_cache_type_k": "f16",
+    "kv_cache_type_v": "f16",
+    "batch_size": 2048,
+    "ubatch_size": 512,
+    "threads": 4,
+    "split_mode": "layer"
+  },
+  "results": [
+    {
+      "depth": 0,
+      "status": "ok",
+      "pp": {
+        "median_tps": 316.644,
+        "stddev_tps": 0.4436127816012494,
+        "samples_tps": [
+          316.644,
+          315.949,
+          315.944,
+          316.795,
+          316.805
+        ]
+      },
+      "tg": {
+        "median_tps": 36.3417,
+        "stddev_tps": 0.47860285937298935,
+        "samples_tps": [
+          35.4107,
+          35.9496,
+          36.3417,
+          36.4882,
+          36.5724
+        ]
+      }
+    },
+    {
+      "depth": 8192,
+      "status": "ok",
+      "pp": {
+        "median_tps": 155.224,
+        "stddev_tps": 4.069265990323071,
+        "samples_tps": [
+          156.925,
+          155.705,
+          155.224,
+          151.901,
+          146.846
+        ]
+      },
+      "tg": {
+        "median_tps": 23.7856,
+        "stddev_tps": 0.35037254173236787,
+        "samples_tps": [
+          23.7856,
+          23.848,
+          23.9368,
+          23.446,
+          23.0899
+        ]
+      }
+    },
+    {
+      "depth": 32768,
+      "status": "ok",
+      "pp": {
+        "median_tps": 69.9883,
+        "stddev_tps": 11.061633164908335,
+        "samples_tps": [
+          44.9101,
+          60.6057,
+          70.0414,
+          69.9883,
+          70.637
+        ]
+      },
+      "tg": {
+        "median_tps": 12.3772,
+        "stddev_tps": 0.11990292740379566,
+        "samples_tps": [
+          12.4322,
+          12.3772,
+          12.3594,
+          12.3521,
+          12.639
+        ]
+      }
+    }
+  ],
+  "flags": [],
+  "warnings": [
+    "unstable"
+  ],
+  "raw_log": "=== llama-bench -m ~/.cache/isometron/models/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf -p 512 -n 128 -d 0 -r 5 -ngl 999 -fa on -ctk f16 -ctv f16 -b 2048 -ub 512 -o json -v\nggml_metal_has_tensor: tensor API disabled for pre-M5 and pre-A19 devices\nggml_metal_library_init: using embedded metal library\nggml_metal_library_compile_all: compiled 'fa_aux' library in 0.001 sec\nggml_metal_library_compile_all: compiled 'fa_f8_e4m3' library in 0.001 sec\nggml_metal_library_compile_all: compiled 'fa_f16' library in 0.008 sec\nggml_metal_library_compile_all: compiled 'fa_f32' library in 0.001 sec\nggml_metal_library_compile_all: compiled 'fa_q4_0' library in 0.001 sec\nggml_metal_library_compile_all: compiled 'fa_q4_1' library in 0.012 sec\nggml_metal_library_compile_all: compiled 'fa_q5_0' library in 0.013 sec\nggml_metal_library_compile_all: compiled 'fa_q5_1' library in 0.008 sec\nggml_metal_library_compile_all: compiled 'fa_q8_0' library in 0.007 sec\n..."
+}

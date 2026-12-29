@@ -1,6 +1,7 @@
-// Package result builds, checks, scrubs and writes spec v0.1 result files.
-// The Go types mirror the methodology repo's spec/v0.1/result.schema.json;
-// CI validates files written by the tests against that schema.
+// Package result builds, checks, scrubs and writes spec v0.2 result files.
+// The Go types mirror the methodology repo's spec/v0.2/result.schema.json
+// (copied into testdata); the tests and CI validate files written by the
+// tests against it.
 package result
 
 import (
@@ -20,7 +21,7 @@ import (
 )
 
 // SchemaVersion is the result schema version this package writes.
-const SchemaVersion = "0.1"
+const SchemaVersion = "0.2"
 
 // Result is one benchmark run of one model on one machine.
 type Result struct {
@@ -28,6 +29,7 @@ type Result struct {
 	SpecVersion   string        `json:"spec_version"`
 	CLIVersion    string        `json:"cli_version"`
 	MeasuredAt    string        `json:"measured_at"`
+	Kind          string        `json:"kind"`
 	Hardware      Hardware      `json:"hardware"`
 	Software      Software      `json:"software"`
 	Model         Model         `json:"model"`
@@ -185,6 +187,7 @@ func New(machine hw.Machine, model spec.Model, build bench.Build, observed *benc
 		SpecVersion:   h.SpecVersion,
 		CLIVersion:    h.CLIVersion,
 		MeasuredAt:    h.MeasuredAt,
+		Kind:          KindModel,
 		Hardware:      h.Hardware,
 		Software:      h.Software,
 		Model:         h.Model,
@@ -346,8 +349,11 @@ func write(r any, measuredAt, suffix, outDir string) (string, error) {
 	return path, nil
 }
 
-// KindSustained marks a sustained-test result file (spec v0.2 section 5).
-const KindSustained = "sustained"
+// File kinds: one model's run, or the sustained test (spec v0.2 section 5).
+const (
+	KindModel     = "model"
+	KindSustained = "sustained"
+)
 
 // SustainedFile is the sustained test's result file: the same run, hardware,
 // software and model blocks as a model's result, and the sustained speed.

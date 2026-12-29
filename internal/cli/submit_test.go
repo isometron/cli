@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	_ "embed"
 	"fmt"
 	"io"
 	"net/http"
@@ -328,5 +329,42 @@ func TestTLSErrorIsShown(t *testing.T) {
 	}
 	if strings.Contains(all, "iso_secret_value") {
 		t.Error("the token was printed")
+	}
+}
+
+//go:embed testdata/v0.1-result-qwen3-4b-m4.json
+var v01Result []byte
+
+// v0.1 result files are never re-written: submit still sends them, byte for
+// byte, next to v0.2 files (a real v0.1 file from an M4 Mac, log shortened).
+func TestV01FilesStillSubmit(t *testing.T) {
+	var bodies [][]byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, b)
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"id":1,"status":"published","reasons":[],"errors":[],"run_id":3}`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ISOMETRON_API_URL", srv.URL)
+	t.Setenv("ISOMETRON_TOKEN", "iso_x")
+	dir := t.TempDir()
+	v01 := filepath.Join(dir, "20261207-025433_qwen3-4b.json")
+	v02 := filepath.Join(dir, "20261228-140000_sustained.json")
+	if err := os.WriteFile(v01, v01Result, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v02, []byte(`{"schema_version":"0.2","kind":"sustained"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := Main([]string{"submit", dir}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, out.String(), errb.String())
+	}
+	if len(bodies) != 2 || !bytes.Equal(bodies[0], v01Result) {
+		t.Errorf("sent %d files; the v0.1 file was changed on the way", len(bodies))
+	}
+	if !strings.Contains(out.String(), "20261207-025433_qwen3-4b.json: published (run 3)") {
+		t.Errorf("output:\n%s", out.String())
 	}
 }

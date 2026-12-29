@@ -1,6 +1,7 @@
 package result
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/user"
@@ -176,9 +177,12 @@ func TestWriteFileName(t *testing.T) {
 	}
 }
 
-// TestGoldenResult writes result files that CI validates against the
-// methodology repo's result.schema.json.
-func TestGoldenResult(t *testing.T) {
+// goldenFiles are result files covering every shape the schema allows: all
+// depths measured (with memory and sensor readings), attempted and
+// predicted "did not fit", an error, nothing ran, settings not recorded, and
+// the sustained test.
+func goldenFiles(t *testing.T) map[string]any {
+	t.Helper()
 	okJSON, err := os.ReadFile("../bench/testdata/ok.json")
 	if err != nil {
 		t.Fatal(err)
@@ -193,25 +197,62 @@ func TestGoldenResult(t *testing.T) {
 	}
 	fromLog := bench.ParseLog(string(okLog))
 	obs.LayersOffloaded, obs.LayersTotal, obs.FlashAttention = fromLog.LayersOffloaded, fromLog.LayersTotal, fromLog.FlashAttention
+	mem := bench.ParseMemory(string(okLog))
+	power := []sensors.Reading{{Name: "power", Value: 21.4, Unit: "W", Scope: sensors.ScopeWholeComputer}}
+	ok := func(depth int) bench.DepthResult {
+		return bench.DepthResult{Depth: depth, Status: "ok", PP: &pp, TG: &tg, Memory: &mem, SensorsBefore: power, SensorsAfter: power}
+	}
+	sc := Scrubber{Homes: []string{"/Users/tester"}}
+	files := map[string]any{
+		"result-ok.json": New(m4, qwen4b(t), build, &obs, []bench.DepthResult{ok(0), ok(8192), ok(32768)}, string(okLog), sc, measure),
+		"result-mixed.json": New(m4, qwen4b(t), build, &obs, []bench.DepthResult{
+			{Depth: 0, Status: "ok", PP: &pp, TG: &tg, Memory: &mem},
+			{Depth: 8192, Status: "did_not_fit", Reason: "out of memory", Memory: &bench.Memory{ModelMiB: mem.ModelMiB}, SensorsBefore: power},
+			{Depth: 32768, Status: "error", Reason: "llama-bench exited with status 3", Memory: &bench.Memory{}},
+		}, string(okLog), sc, measure),
+		"result-predicted.json": New(pi, qwen4b(t), build, &bench.Observed{Backend: "CPU", LayersOffloaded: 37, LayersTotal: 37, FlashAttention: true, TypeK: "f16", TypeV: "f16", Batch: 2048, UBatch: 512, Threads: 4, SplitMode: "layer"}, []bench.DepthResult{
+			{Depth: 0, Status: "ok", PP: &pp, TG: &tg, Memory: &mem},
+			{Depth: 8192, Status: "ok", PP: &pp, TG: &tg, Memory: &mem},
+			{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 8539, UsableMiB: 6144},
+		}, "", Scrubber{Homes: []string{"/home/pi"}}, measure),
+		"result-max-context.json": New(m4, qwen4b(t), build, &obs, []bench.DepthResult{
+			{Depth: 0, Status: "ok", PP: &pp, TG: &tg, Memory: &mem},
+			{Depth: 8192, Status: "did_not_fit", Reason: "exceeds model max context"},
+			{Depth: 32768, Status: "did_not_fit", Reason: "exceeds model max context"},
+		}, "", sc, measure),
+	}
+	unknown := obs
+	unknown.LayersUnknown, unknown.FlashAttentionUnknown = true, true
+	files["result-not-recorded.json"] = New(m4, qwen4b(t), build, &unknown, []bench.DepthResult{
+		{Depth: 0, Status: "ok", PP: &pp, TG: &tg, Memory: &bench.Memory{ModelMiB: mem.ModelMiB}},
+	}, "", sc, measure)
+	// A VM that lists no CPU name still writes a valid file.
+	vm := pi
+	vm.Board, vm.CPU = "", hw.CPUName("processor\t: 0\n", "", "arm64")
+	files["result-vm-no-cpu-name.json"] = New(vm, qwen4b(t), build, nil, []bench.DepthResult{{Depth: 0, Status: "error", Reason: "llama-bench exited with status 1", Memory: &bench.Memory{}}}, "", Scrubber{}, measure)
+	files["result-nothing-ran.json"] = New(pi, qwen4b(t), build, nil, []bench.DepthResult{{Depth: 0, Status: "error", Reason: "llama-bench exited with status 1", Memory: &bench.Memory{}}}, "", Scrubber{Homes: []string{"/home/pi"}}, measure)
+	files["sustained-ok.json"] = NewSustained(m4, qwen4b(t), build, bench.SustainedResult{
+		DurationS: 602.4, SustainedTPS: 30.7, FirstMinuteTPS: 36.5, DropPct: 15.89,
+		Samples:       []bench.SustainedSample{{OffsetS: 4.1, TPS: 36.5}, {OffsetS: 545.0, TPS: 30.8}, {OffsetS: 602.4, TPS: 30.7}},
+		Observed:      &bench.Observed{Backend: "Metal"},
+		RawLog:        "=== llama-bench -m /Users/tester/q.gguf -p 0 -n 128 -d 0 -r 1\n",
+		SensorsBefore: power, SensorsAfter: power,
+	}, sc, measure)
+	files["sustained-no-sensors.json"] = NewSustained(pi, qwen4b(t), build, bench.SustainedResult{
+		DurationS: 600.1, SustainedTPS: 4.9, FirstMinuteTPS: 4.9, Samples: []bench.SustainedSample{{OffsetS: 30, TPS: 4.9}, {OffsetS: 600.1, TPS: 4.9}},
+		Observed: &bench.Observed{Backend: "CPU"},
+	}, Scrubber{}, measure)
+	return files
+}
 
+// TestGoldenResult writes result files that CI validates against the result
+// schema with a full validator.
+func TestGoldenResult(t *testing.T) {
 	out := filepath.Join("testdata", "out")
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cases := map[string][]bench.DepthResult{
-		"result-ok.json": {
-			{Depth: 0, Status: "ok", PP: &pp, TG: &tg},
-			{Depth: 8192, Status: "ok", PP: &pp, TG: &tg},
-			{Depth: 32768, Status: "ok", PP: &pp, TG: &tg},
-		},
-		"result-mixed.json": {
-			{Depth: 0, Status: "ok", PP: &pp, TG: &tg},
-			{Depth: 8192, Status: "did_not_fit", Reason: "out of memory"},
-			{Depth: 32768, Status: "error", Reason: "llama-bench exited with status 3"},
-		},
-	}
-	for name, results := range cases {
-		r := New(m4, qwen4b(t), build, &obs, results, string(okLog), Scrubber{Homes: []string{"/Users/tester"}}, measure)
+	for name, r := range goldenFiles(t) {
 		b, err := Marshal(r)
 		if err != nil {
 			t.Fatal(err)
@@ -219,30 +260,71 @@ func TestGoldenResult(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if r.Settings == nil || r.Software.Runtime.Backend != "Metal" || len(r.Flags) != 0 {
-			t.Errorf("%s: settings=%v backend=%q flags=%v", name, r.Settings, r.Software.Runtime.Backend, r.Flags)
-		}
 	}
-
-	// A VM that lists no CPU name still writes a valid file.
-	vm := pi
-	vm.Board, vm.CPU = "", hw.CPUName("processor\t: 0\n", "", "arm64")
-	r := New(vm, qwen4b(t), build, nil, []bench.DepthResult{{Depth: 0, Status: "error", Reason: "llama-bench exited with status 1"}}, "", Scrubber{}, measure)
-	b, _ := Marshal(r)
-	if err := os.WriteFile(filepath.Join(out, "result-vm-no-cpu-name.json"), b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	// Nothing ran: settings must be null, flags and warnings empty arrays (not null).
-	r = New(pi, qwen4b(t), build, nil, []bench.DepthResult{{Depth: 0, Status: "error", Reason: "llama-bench exited with status 1"}}, "", Scrubber{Homes: []string{"/home/pi"}}, measure)
-	b, _ = Marshal(r)
+	b, _ := os.ReadFile(filepath.Join(out, "result-nothing-ran.json"))
 	for _, want := range []string{`"settings": null`, `"flags": []`, `"warnings": []`, `"apple_chip": null`, `"gpu_driver": null`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("nothing-ran result lacks %s:\n%s", want, b)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(out, "result-nothing-ran.json"), b, 0o644); err != nil {
-		t.Fatal(err)
+}
+
+// Every model result the CLI writes matches the methodology repo's v0.2
+// schema (copied into testdata), as do the methodology's examples.
+func TestResultV02MatchesSchema(t *testing.T) {
+	v := loadSchema(t, "testdata/result.schema.json")
+	n := 0
+	for name, r := range goldenFiles(t) {
+		res, ok := r.(Result)
+		if !ok {
+			continue
+		}
+		n++
+		if res.SchemaVersion != "0.2" || res.Kind != KindModel {
+			t.Errorf("%s: schema %s, kind %q", name, res.SchemaVersion, res.Kind)
+		}
+		b, _ := Marshal(res)
+		for _, e := range v.validate(b) {
+			t.Errorf("%s: %s", name, e)
+		}
+	}
+	examples, _ := filepath.Glob("testdata/examples/*.json")
+	if n < 7 || len(examples) < 2 {
+		t.Fatalf("checked %d files and %d examples", n, len(examples))
+	}
+	for _, ex := range examples {
+		b, _ := os.ReadFile(ex)
+		for _, e := range v.validate(b) {
+			t.Errorf("%s: %s", ex, e)
+		}
+	}
+	// The schema is strict: a v0.1-shaped file doesn't pass as v0.2.
+	b, _ := Marshal(goldenFiles(t)["result-ok.json"])
+	if errs := v.validate(bytes.Replace(b, []byte(`"kept_from": 3`), []byte(`"kept_from": 1`), 1)); len(errs) == 0 {
+		t.Error("a metric with kept_from 1 passed")
+	}
+}
+
+func TestSustainedFileMatchesSchema(t *testing.T) {
+	v := loadSchema(t, "testdata/result.schema.json")
+	n := 0
+	for name, r := range goldenFiles(t) {
+		res, ok := r.(SustainedFile)
+		if !ok {
+			continue
+		}
+		n++
+		b, _ := Marshal(res)
+		for _, e := range v.validate(b) {
+			t.Errorf("%s: %s", name, e)
+		}
+		if !strings.Contains(string(b), `"kind": "sustained"`) || !strings.Contains(string(b), `"schema_version": "0.2"`) {
+			t.Errorf("%s:\n%s", name, b)
+		}
+	}
+	if n != 2 {
+		t.Errorf("checked %d sustained files, want 2", n)
 	}
 }
 

@@ -18,14 +18,13 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - uses: astral-sh/setup-uv@v10.4.1
-      # The v0.2 schema is still being written alongside this branch: until it
-      # lands in the methodology repo (CLI v0.4 Task 7), the files are checked
-      # against the working copy in testdata.
+      # testdata/result.schema.json is the methodology repo's
+      # spec/v0.2/result.schema.json (the drift job checks the copy).
       - name: Result files match the result schema
         run: |
           uvx check-jsonschema \
             --schemafile internal/result/testdata/result.schema.json \
-            internal/result/testdata/out/*.json
+            internal/result/testdata/out/*.json internal/result/testdata/examples/*.json
 
   models-drift:
     runs-on: ubuntu-latest
@@ -37,6 +36,13 @@ jobs:
         run: |
           curl -sfL https://raw.githubusercontent.com/isometron/methodology/spec-v0.2-draft/spec/v0.2/models.json \
             | diff - internal/spec/models.json
+      - name: Result schema and examples match the methodology repo
+        run: |
+          base=https://raw.githubusercontent.com/isometron/methodology/spec-v0.2-draft/spec/v0.2
+          curl -sfL "$base/result.schema.json" | diff - internal/result/testdata/result.schema.json
+          for f in result-example.json sustained-example.json; do
+            curl -sfL "$base/examples/$f" | diff - "internal/result/testdata/examples/$f"
+          done
 
   cross-build:
     runs-on: ubuntu-latest

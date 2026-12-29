@@ -1,8 +1,9 @@
 {
-  "schema_version": "0.1",
+  "schema_version": "0.2",
   "spec_version": "0.2",
   "cli_version": "dev",
   "measured_at": "2026-12-06T20:01:02Z",
+  "kind": "model",
   "hardware": {
     "os_family": "darwin",
     "cpu": "Apple M4",
@@ -81,15 +82,32 @@
       },
       "sensors_before": null,
       "sensors_after": null,
-      "memory": null
+      "memory": {
+        "model_mib": 2680.19,
+        "context_cache_mib": 72,
+        "working_buffers_mib": 337.79,
+        "total_mib": 3089.98
+      }
     },
     {
       "depth": 8192,
       "status": "did_not_fit",
       "reason": "out of memory",
-      "sensors_before": null,
+      "sensors_before": [
+        {
+          "name": "power",
+          "value": 21.4,
+          "unit": "W",
+          "scope": "whole computer"
+        }
+      ],
       "sensors_after": null,
-      "memory": null,
+      "memory": {
+        "model_mib": 2680.19,
+        "context_cache_mib": null,
+        "working_buffers_mib": null,
+        "total_mib": null
+      },
       "predicted": false
     },
     {
@@ -98,7 +116,12 @@
       "reason": "llama-bench exited with status 3",
       "sensors_before": null,
       "sensors_after": null,
-      "memory": null
+      "memory": {
+        "model_mib": null,
+        "context_cache_mib": null,
+        "working_buffers_mib": null,
+        "total_mib": null
+      }
     }
   ],
   "flags": [],

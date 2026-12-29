@@ -1,572 +1,313 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/isometron/methodology/blob/main/spec/v0.1/result.schema.json",
-  "title": "Isometron benchmark result (spec v0.1)",
-  "description": "One benchmark run of one model on one machine, measured under spec v0.1. Licensed CC BY 4.0.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "schema_version",
-    "spec_version",
-    "cli_version",
-    "measured_at",
-    "hardware",
-    "software",
-    "model",
-    "settings",
-    "results",
-    "flags",
-    "warnings",
-    "raw_log",
-    "log_omitted"
+  "$id": "https://github.com/isometron/methodology/blob/main/spec/v0.2/result.schema.json",
+  "title": "Isometron benchmark result (spec v0.2)",
+  "description": "One result file measured under spec v0.2: either one model's run on one machine (kind \"model\") or the machine's sustained-speed test (kind \"sustained\", section 5). A null reading, memory figure or setting means it was not available or not recorded; it is never written as 0. Licensed CC BY 4.0.",
+  "oneOf": [
+    {"$ref": "#/$defs/model_result"},
+    {"$ref": "#/$defs/sustained_result"}
   ],
-  "properties": {
-    "schema_version": {
-      "const": "0.1"
+
+  "$defs": {
+    "model_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "spec_version", "cli_version", "measured_at", "kind", "hardware", "software", "model", "settings", "results", "flags", "warnings", "raw_log", "log_omitted"],
+      "properties": {
+        "schema_version": {"const": "0.2"},
+        "spec_version": {"const": "0.2"},
+        "cli_version": {"type": "string", "minLength": 1},
+        "measured_at": {"type": "string", "format": "date-time", "description": "UTC time the run started."},
+        "kind": {"const": "model"},
+        "hardware": {"$ref": "#/$defs/hardware"},
+        "software": {"$ref": "#/$defs/software"},
+        "model": {"$ref": "#/$defs/model"},
+        "settings": {
+          "description": "Settings the runtime actually used. Null only when no depth ran. A null field was not in the runtime's log.",
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["gpu_layers_offloaded", "gpu_layers_total", "flash_attention", "kv_cache_type_k", "kv_cache_type_v", "batch_size", "ubatch_size", "threads", "split_mode"],
+              "properties": {
+                "gpu_layers_offloaded": {"type": ["integer", "null"], "minimum": 0},
+                "gpu_layers_total": {"type": ["integer", "null"], "minimum": 0},
+                "flash_attention": {"type": ["boolean", "null"]},
+                "kv_cache_type_k": {"type": "string"},
+                "kv_cache_type_v": {"type": "string"},
+                "batch_size": {"type": "integer", "minimum": 1},
+                "ubatch_size": {"type": "integer", "minimum": 1},
+                "threads": {"type": "integer", "minimum": 1},
+                "split_mode": {"type": "string"}
+              }
+            }
+          ]
+        },
+        "results": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/depth_result"}
+        },
+        "flags": {"$ref": "#/$defs/flags"},
+        "warnings": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "\"unstable\" when any measurement in the file is unstable; each such measurement also carries the note.",
+          "items": {"enum": ["unstable"]}
+        },
+        "raw_log": {"$ref": "#/$defs/raw_log"},
+        "log_omitted": {"$ref": "#/$defs/log_omitted"}
+      }
     },
-    "spec_version": {
-      "const": "0.2"
+
+    "sustained_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "spec_version", "cli_version", "measured_at", "kind", "hardware", "software", "model", "sustained", "flags", "warnings", "raw_log", "log_omitted"],
+      "properties": {
+        "schema_version": {"const": "0.2"},
+        "spec_version": {"const": "0.2"},
+        "cli_version": {"type": "string", "minLength": 1},
+        "measured_at": {"type": "string", "format": "date-time", "description": "UTC time the sustained test started."},
+        "kind": {"const": "sustained"},
+        "hardware": {"$ref": "#/$defs/hardware"},
+        "software": {"$ref": "#/$defs/software"},
+        "model": {"$ref": "#/$defs/model"},
+        "sustained": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["duration_s", "sustained_tps", "first_minute_tps", "drop_pct", "samples", "sensors_before", "sensors_after"],
+          "properties": {
+            "duration_s": {"type": "number", "minimum": 0, "description": "How long the test ran: until the first run ending at or after 10 minutes."},
+            "sustained_tps": {"type": "number", "minimum": 0, "description": "Median TG of the runs that ended in the last minute."},
+            "first_minute_tps": {"type": "number", "minimum": 0, "description": "Median TG of the runs that ended in the first minute."},
+            "drop_pct": {"type": "number", "description": "How much slower the last minute was than the first, in percent; negative when it was faster."},
+            "samples": {
+              "type": "array",
+              "minItems": 1,
+              "description": "Every run's TG, with when it ended in seconds from the start.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["offset_s", "tps"],
+                "properties": {
+                  "offset_s": {"type": "number", "minimum": 0},
+                  "tps": {"type": "number", "minimum": 0}
+                }
+              }
+            },
+            "sensors_before": {"$ref": "#/$defs/readings"},
+            "sensors_after": {"$ref": "#/$defs/readings"}
+          }
+        },
+        "flags": {"$ref": "#/$defs/flags"},
+        "warnings": {"type": "array", "maxItems": 0},
+        "raw_log": {"$ref": "#/$defs/raw_log"},
+        "log_omitted": {"$ref": "#/$defs/log_omitted"}
+      }
     },
-    "cli_version": {
-      "type": "string",
-      "minLength": 1
-    },
-    "measured_at": {
-      "type": "string",
-      "format": "date-time",
-      "description": "UTC time the run started."
-    },
+
     "hardware": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "os_family",
-        "cpu",
-        "ram_bytes",
-        "apple_chip",
-        "board",
-        "gpus"
-      ],
+      "required": ["os_family", "cpu", "ram_bytes", "apple_chip", "board", "gpus"],
       "properties": {
-        "os_family": {
-          "enum": [
-            "darwin",
-            "linux"
-          ]
-        },
-        "cpu": {
-          "type": "string",
-          "minLength": 1
-        },
-        "ram_bytes": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "apple_chip": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Apple Silicon chip name; null elsewhere."
-        },
-        "board": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Single-board computer model, e.g. Raspberry Pi; null elsewhere."
-        },
+        "os_family": {"enum": ["darwin", "linux"]},
+        "cpu": {"type": "string", "minLength": 1},
+        "ram_bytes": {"type": "integer", "minimum": 1},
+        "apple_chip": {"type": ["string", "null"], "description": "Apple Silicon chip name; null elsewhere."},
+        "board": {"type": ["string", "null"], "description": "Single-board computer model, e.g. Raspberry Pi; null elsewhere."},
         "gpus": {
           "type": "array",
           "description": "Discrete GPUs. Empty on Apple Silicon and CPU-only machines.",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "name",
-              "memory_bytes"
-            ],
+            "required": ["name", "memory_bytes"],
             "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1
-              },
-              "memory_bytes": {
-                "type": "integer",
-                "minimum": 1
-              }
+              "name": {"type": "string", "minLength": 1},
+              "memory_bytes": {"type": "integer", "minimum": 1}
             }
           }
         }
       }
     },
+
     "software": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "os",
-        "os_version",
-        "kernel",
-        "gpu_driver",
-        "cuda_version",
-        "runtime"
-      ],
+      "required": ["os", "os_version", "kernel", "gpu_driver", "cuda_version", "runtime"],
       "properties": {
-        "os": {
-          "type": "string",
-          "minLength": 1
-        },
-        "os_version": {
-          "type": "string",
-          "minLength": 1
-        },
-        "kernel": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "gpu_driver": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "cuda_version": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
+        "os": {"type": "string", "minLength": 1},
+        "os_version": {"type": "string", "minLength": 1},
+        "kernel": {"type": ["string", "null"]},
+        "gpu_driver": {"type": ["string", "null"]},
+        "cuda_version": {"type": ["string", "null"]},
         "runtime": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "name",
-            "version",
-            "build_number",
-            "build_commit",
-            "backend"
-          ],
+          "required": ["name", "version", "build_number", "build_commit", "backend"],
           "properties": {
-            "name": {
-              "const": "llama.cpp"
-            },
-            "version": {
-              "type": "string",
-              "minLength": 1
-            },
-            "build_number": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "build_commit": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{7,40}$"
-            },
-            "backend": {
-              "type": "string",
-              "minLength": 1,
-              "description": "e.g. Metal, CUDA, ROCm, Vulkan, CPU."
-            }
+            "name": {"const": "llama.cpp"},
+            "version": {"type": "string", "minLength": 1},
+            "build_number": {"type": "integer", "minimum": 1},
+            "build_commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+            "backend": {"type": "string", "minLength": 1, "description": "e.g. Metal, CUDA, ROCm, Vulkan, CPU."}
           }
         }
       }
     },
+
     "model": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "repository",
-        "revision",
-        "file",
-        "sha256",
-        "format",
-        "quantization"
-      ],
+      "required": ["id", "repository", "revision", "file", "sha256", "format", "quantization"],
       "properties": {
-        "id": {
-          "enum": [
-            "qwen3-4b",
-            "qwen3.5-9b",
-            "gpt-oss-20b",
-            "qwen3.8-27b",
-            "gemma4-26b-a4b",
-            "gpt-oss-120b"
-          ]
-        },
-        "repository": {
-          "type": "string",
-          "minLength": 1
-        },
-        "revision": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{40}$"
-        },
-        "file": {
-          "type": "string",
-          "minLength": 1
-        },
-        "sha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "format": {
-          "const": "gguf"
-        },
-        "quantization": {
-          "enum": [
-            "Q4_K_M",
-            "MXFP4"
-          ]
-        }
+        "id": {"enum": ["qwen3-4b", "qwen3.5-9b", "gpt-oss-20b", "qwen3.8-27b", "gemma4-26b-a4b", "gpt-oss-120b"]},
+        "repository": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "file": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "format": {"const": "gguf"},
+        "quantization": {"enum": ["Q4_K_M", "MXFP4"]}
       }
     },
-    "settings": {
-      "description": "Settings the runtime actually used. Null only when no depth ran.",
-      "oneOf": [
-        {
-          "type": "null"
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "gpu_layers_offloaded",
-            "gpu_layers_total",
-            "flash_attention",
-            "kv_cache_type_k",
-            "kv_cache_type_v",
-            "batch_size",
-            "ubatch_size",
-            "threads",
-            "split_mode"
-          ],
-          "properties": {
-            "gpu_layers_offloaded": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 0
-            },
-            "gpu_layers_total": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 0
-            },
-            "flash_attention": {
-              "type": [
-                "boolean",
-                "null"
-              ]
-            },
-            "kv_cache_type_k": {
-              "type": "string"
-            },
-            "kv_cache_type_v": {
-              "type": "string"
-            },
-            "batch_size": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "ubatch_size": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "threads": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "split_mode": {
-              "type": "string"
-            }
-          }
-        }
-      ]
-    },
-    "results": {
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 3,
-      "items": {
-        "$ref": "#/$defs/depth_result"
-      }
-    },
+
     "flags": {
       "type": "array",
       "uniqueItems": true,
       "description": "Problems that hold a result for review and exclude it from comparisons.",
-      "items": {
-        "enum": [
-          "cpu_fallback"
-        ]
-      }
+      "items": {"enum": ["cpu_fallback"]}
     },
-    "warnings": {
-      "type": "array",
-      "uniqueItems": true,
-      "description": "Published with a label and excluded from comparisons.",
-      "items": {
-        "enum": [
-          "unstable"
-        ]
-      }
-    },
+
     "raw_log": {
       "type": "string",
-      "description": "Full runtime output with the user's home directory replaced by ~."
+      "description": "The runtime's output with the privacy scrubbing applied (home folder as ~, username as <user>), without the line types counted in log_omitted."
     },
+
     "log_omitted": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "llama_graph_n_input_tensors",
-        "create_tensor"
-      ],
+      "required": ["llama_graph_n_input_tensors", "create_tensor"],
+      "description": "How many lines of each verbose debug type were left out of raw_log (section 8).",
       "properties": {
-        "llama_graph_n_input_tensors": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "create_tensor": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "llama_graph_n_input_tensors": {"type": "integer", "minimum": 0},
+        "create_tensor": {"type": "integer", "minimum": 0}
       }
-    }
-  },
-  "$defs": {
+    },
+
     "metric": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "median_tps",
-        "stddev_tps",
-        "samples_tps",
-        "kept_from",
-        "notes"
-      ],
+      "required": ["median_tps", "stddev_tps", "samples_tps", "kept_from", "notes"],
       "properties": {
-        "median_tps": {
-          "type": "number",
-          "minimum": 0
-        },
-        "stddev_tps": {
-          "type": "number",
-          "minimum": 0
-        },
-        "samples_tps": {
-          "type": "array",
-          "minItems": 7,
-          "maxItems": 7,
-          "items": {
-            "type": "number",
-            "minimum": 0
-          }
-        },
-        "kept_from": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "notes": {
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "enum": [
-              "unstable",
-              "slowed_during_measurement"
-            ]
-          }
-        }
+        "median_tps": {"type": "number", "minimum": 0, "description": "Median of repeats kept_from to 7."},
+        "stddev_tps": {"type": "number", "minimum": 0, "description": "Sample standard deviation of repeats kept_from to 7."},
+        "samples_tps": {"type": "array", "minItems": 7, "maxItems": 7, "description": "All 7 repeats, warm-up included, in order.", "items": {"type": "number", "minimum": 0}},
+        "kept_from": {"const": 3, "description": "The first repeat (counting from 1) in the median and standard deviation; repeats 1 and 2 are warm-up."},
+        "notes": {"type": "array", "uniqueItems": true, "items": {"enum": ["unstable", "slowed_during_measurement"]}}
       }
     },
+
+    "reading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value", "unit", "scope"],
+      "properties": {
+        "device": {"type": "string", "minLength": 1, "description": "Which GPU, e.g. \"GPU 0\"; absent for one-of-a-kind readings."},
+        "name": {"enum": ["power", "temperature", "throttle_reasons", "throttled"]},
+        "value": {"type": "number"},
+        "unit": {"enum": ["W", "C", "bitmask"]},
+        "scope": {"enum": ["GPU card", "whole computer", "board", "chip"], "description": "What the reading covers. Readings with different scopes are not comparable."}
+      }
+    },
+
+    "readings": {
+      "description": "Power, temperature and throttle readings taken just before or after a measurement; null when none were available (section 8).",
+      "oneOf": [
+        {"type": "null"},
+        {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/reading"}}
+      ]
+    },
+
+    "memory": {
+      "description": "Memory reserved by llama.cpp at this depth, in MiB, read from its log; a null figure was not in the log; total is set only when all three are.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model_mib", "context_cache_mib", "working_buffers_mib", "total_mib"],
+      "properties": {
+        "model_mib": {"type": ["number", "null"], "minimum": 0},
+        "context_cache_mib": {"type": ["number", "null"], "minimum": 0},
+        "working_buffers_mib": {"type": ["number", "null"], "minimum": 0},
+        "total_mib": {"type": ["number", "null"], "minimum": 0}
+      }
+    },
+
     "depth_result": {
       "type": "object",
-      "required": [
-        "depth",
-        "status"
-      ],
+      "required": ["depth", "status"],
       "properties": {
-        "depth": {
-          "enum": [
-            0,
-            8192,
-            32768
-          ]
-        },
-        "status": {
-          "enum": [
-            "ok",
-            "did_not_fit",
-            "error"
-          ]
-        }
+        "depth": {"enum": [0, 8192, 32768]},
+        "status": {"enum": ["ok", "did_not_fit", "error"]}
       },
       "oneOf": [
         {
+          "description": "Measured.",
           "additionalProperties": false,
-          "required": [
-            "depth",
-            "status",
-            "pp",
-            "tg"
-          ],
+          "required": ["depth", "status", "pp", "tg", "sensors_before", "sensors_after", "memory"],
           "properties": {
             "depth": true,
-            "status": {
-              "const": "ok"
-            },
-            "pp": {
-              "$ref": "#/$defs/metric"
-            },
-            "tg": {
-              "$ref": "#/$defs/metric"
-            },
-            "sensors_before": {
-              "$ref": "#/$defs/readings"
-            },
-            "sensors_after": {
-              "$ref": "#/$defs/readings"
-            },
-            "memory": {
-              "$ref": "#/$defs/memory"
-            }
+            "status": {"const": "ok"},
+            "pp": {"$ref": "#/$defs/metric"},
+            "tg": {"$ref": "#/$defs/metric"},
+            "sensors_before": {"$ref": "#/$defs/readings"},
+            "sensors_after": {"$ref": "#/$defs/readings"},
+            "memory": {"$ref": "#/$defs/memory"}
           }
         },
         {
+          "description": "\"did not fit (predicted)\": not attempted, because the memory needed (plus margin) is more than the usable memory, both in MiB (section 3).",
           "additionalProperties": false,
-          "required": [
-            "depth",
-            "status",
-            "reason"
-          ],
+          "required": ["depth", "status", "reason", "predicted", "need_mib", "usable_mib", "sensors_before", "sensors_after", "memory"],
           "properties": {
             "depth": true,
-            "status": {
-              "enum": [
-                "did_not_fit",
-                "error"
-              ]
-            },
-            "reason": {
-              "type": "string",
-              "minLength": 1
-            },
-            "sensors_before": {
-              "$ref": "#/$defs/readings"
-            },
-            "sensors_after": {
-              "$ref": "#/$defs/readings"
-            },
-            "memory": {
-              "$ref": "#/$defs/memory"
-            },
-            "predicted": {
-              "type": "boolean"
-            },
-            "need_mib": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "usable_mib": {
-              "type": "integer",
-              "minimum": 0
-            }
+            "status": {"const": "did_not_fit"},
+            "reason": {"type": "string", "minLength": 1},
+            "predicted": {"const": true},
+            "need_mib": {"type": "integer", "minimum": 1},
+            "usable_mib": {"type": "integer", "minimum": 0},
+            "sensors_before": {"type": "null"},
+            "sensors_after": {"type": "null"},
+            "memory": {"type": "null"}
           }
-        }
-      ]
-    },
-    "readings": {
-      "oneOf": [
-        {
-          "type": "null"
         },
         {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "name",
-              "value",
-              "unit",
-              "scope"
-            ],
-            "properties": {
-              "device": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "value": {
-                "type": "number"
-              },
-              "unit": {
-                "type": "string"
-              },
-              "scope": {
-                "enum": [
-                  "GPU card",
-                  "whole computer",
-                  "board",
-                  "chip"
-                ]
-              }
-            }
-          }
-        }
-      ]
-    },
-    "memory": {
-      "oneOf": [
-        {
-          "type": "null"
-        },
-        {
-          "type": "object",
+          "description": "\"did not fit\": attempted and out of memory, or beyond the model's maximum context (then never run: sensors and memory are null).",
           "additionalProperties": false,
-          "required": [
-            "model_mib",
-            "context_cache_mib",
-            "working_buffers_mib",
-            "total_mib"
-          ],
+          "required": ["depth", "status", "reason", "predicted", "sensors_before", "sensors_after", "memory"],
           "properties": {
-            "model_mib": {
-              "type": [
-                "number",
-                "null"
-              ],
-              "minimum": 0
-            },
-            "context_cache_mib": {
-              "type": [
-                "number",
-                "null"
-              ],
-              "minimum": 0
-            },
-            "working_buffers_mib": {
-              "type": [
-                "number",
-                "null"
-              ],
-              "minimum": 0
-            },
-            "total_mib": {
-              "type": [
-                "number",
-                "null"
-              ],
-              "minimum": 0
-            }
+            "depth": true,
+            "status": {"const": "did_not_fit"},
+            "reason": {"type": "string", "minLength": 1},
+            "predicted": {"const": false},
+            "sensors_before": {"$ref": "#/$defs/readings"},
+            "sensors_after": {"$ref": "#/$defs/readings"},
+            "memory": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/memory"}]}
+          }
+        },
+        {
+          "description": "Failed for another reason.",
+          "additionalProperties": false,
+          "required": ["depth", "status", "reason", "sensors_before", "sensors_after", "memory"],
+          "properties": {
+            "depth": true,
+            "status": {"const": "error"},
+            "reason": {"type": "string", "minLength": 1},
+            "sensors_before": {"$ref": "#/$defs/readings"},
+            "sensors_after": {"$ref": "#/$defs/readings"},
+            "memory": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/memory"}]}
           }
         }
       ]
