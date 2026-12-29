@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"os"
 	"reflect"
 	"testing"
 )
@@ -68,6 +69,23 @@ func TestModelsCarryMemoryNeeded(t *testing.T) {
 			v, ok := m.MemoryNeededMiB[d]
 			if !ok || v < 0 {
 				t.Errorf("%s: memory_needed_mib[%d] = %d (present %v), want >= 0", m.ID, d, v, ok)
+			}
+		}
+	}
+}
+
+// Every standard model needs measured memory figures before a release, or the
+// "did not fit (predicted)" rule can't work (spec v0.2 section 6). The figures
+// come from reference runs (CLI v0.4 plan, Task 8); until then this only runs
+// in the release workflow, which sets ISOMETRON_RELEASE_CHECK=1.
+func TestMemoryNeededFilledForRelease(t *testing.T) {
+	if os.Getenv("ISOMETRON_RELEASE_CHECK") != "1" {
+		t.Skip("release check only (set ISOMETRON_RELEASE_CHECK=1)")
+	}
+	for _, m := range Models() {
+		for _, d := range Depths {
+			if m.MemoryNeededMiB[d] <= 0 {
+				t.Errorf("%s at depth %d: memory needed is not measured yet", m.ID, d)
 			}
 		}
 	}

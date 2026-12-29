@@ -70,8 +70,14 @@ func ParseBenchJSON(stdout []byte) (pp, tg Metric, settings Observed, err error)
 	for _, e := range entries {
 		switch {
 		case e.NPrompt == spec.PromptTokens && e.NGen == 0:
+			if len(e.SamplesTS) != spec.Repetitions {
+				return Metric{}, Metric{}, Observed{}, sampleCountError("prompt processing", len(e.SamplesTS))
+			}
 			pp, havePP = metric(e.SamplesTS), true
 		case e.NPrompt == 0 && e.NGen == spec.GenTokens:
+			if len(e.SamplesTS) != spec.Repetitions {
+				return Metric{}, Metric{}, Observed{}, sampleCountError("generation", len(e.SamplesTS))
+			}
 			tg, haveTG = metric(e.SamplesTS), true
 		default:
 			continue
@@ -132,7 +138,15 @@ func normalizeBackend(backends string) string {
 var (
 	offloadedRe = regexp.MustCompile(`offloaded (\d+)/(\d+) layers to GPU`)
 	flashAttnRe = regexp.MustCompile(`flash_attn\s*=\s*(\w+)`)
+	// A build that resolves "auto" says what it chose.
+	flashAttnResolvedRe = regexp.MustCompile(`Flash Attention was auto, set to (\w+)`)
 )
+
+// sampleCountError: llama-bench didn't return the spec's repetitions, so the
+// depth is an error rather than a median of the wrong number of runs.
+func sampleCountError(what string, n int) error {
+	return fmt.Errorf("llama-bench returned %d %s results, expected %d", n, what, spec.Repetitions)
+}
 
 // ParseLog reads the layers actually offloaded and whether flash attention
 // was actually enabled from llama-bench's verbose log.
@@ -143,9 +157,19 @@ func ParseLog(stderr string) Observed {
 		o.LayersTotal, _ = strconv.Atoi(m[2])
 		o.LayersUnknown = false
 	}
-	if m := flashAttnRe.FindStringSubmatch(stderr); m != nil {
-		o.FlashAttention = m[1] == "enabled" || m[1] == "1" || m[1] == "true"
-		o.FlashAttentionUnknown = false
+	value := ""
+	if m := flashAttnResolvedRe.FindStringSubmatch(stderr); m != nil {
+		value = m[1]
+	} else if m := flashAttnRe.FindStringSubmatch(stderr); m != nil {
+		value = m[1]
+	}
+	// Only a value we recognise is recorded; anything else (such as "auto")
+	// stays unknown, so the file says "not recorded" rather than a wrong "off".
+	switch strings.ToLower(value) {
+	case "enabled", "on", "1", "true":
+		o.FlashAttention, o.FlashAttentionUnknown = true, false
+	case "disabled", "off", "0", "false":
+		o.FlashAttention, o.FlashAttentionUnknown = false, false
 	}
 	return o
 }

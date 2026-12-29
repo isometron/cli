@@ -20,6 +20,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./...
+        env:
+          # Release-only checks, e.g. every model's memory figures are measured.
+          ISOMETRON_RELEASE_CHECK: "1"
       - name: Write metadata.json (read by the CLI's update check)
         run: |
           cli_version="${GITHUB_REF_NAME#v}"

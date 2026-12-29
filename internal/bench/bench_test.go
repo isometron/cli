@@ -553,3 +553,50 @@ func TestAttemptedDidNotFitStaysUnpredicted(t *testing.T) {
 		}
 	}
 }
+
+// A flash-attention value the CLI doesn't recognise is "not recorded", never
+// "off" (spec v0.2 review): a newer build might print "auto".
+func TestFlashAttnUnknownValueIsNotRecorded(t *testing.T) {
+	for in, want := range map[string]*bool{
+		"llama_context: flash_attn = enabled\n":  ptr(true),
+		"llama_context: flash_attn = on\n":       ptr(true),
+		"llama_context: flash_attn = 1\n":        ptr(true),
+		"llama_context: flash_attn = disabled\n": ptr(false),
+		"llama_context: flash_attn = off\n":      ptr(false),
+		"llama_context: flash_attn = 0\n":        ptr(false),
+		"llama_context: flash_attn = auto\n":     nil,
+		"llama_context: flash_attn = auto\nllama_context: Flash Attention was auto, set to enabled\n": ptr(true),
+	} {
+		o := ParseLog(in)
+		switch {
+		case want == nil && !o.FlashAttentionUnknown:
+			t.Errorf("%q: recorded %v, want not recorded", in, o.FlashAttention)
+		case want != nil && (o.FlashAttentionUnknown || o.FlashAttention != *want):
+			t.Errorf("%q: got %v (unknown %v), want %v", in, o.FlashAttention, o.FlashAttentionUnknown, *want)
+		}
+	}
+}
+
+func ptr(b bool) *bool { return &b }
+
+// A depth whose JSON doesn't carry exactly the spec's repetitions is an
+// error, never "ok" with a median of 0 (spec v0.2 review).
+func TestWrongSampleCountIsError(t *testing.T) {
+	entry := func(np, ng int, n int) string {
+		s := make([]string, n)
+		for i := range s {
+			s[i] = "30.5"
+		}
+		return fmt.Sprintf(`{"n_prompt":%d,"n_gen":%d,"backends":"Metal","type_k":"f16","type_v":"f16","samples_ts":[%s]}`, np, ng, strings.Join(s, ","))
+	}
+	for _, n := range []int{0, 5, 8} {
+		js := "[" + entry(512, 0, 7) + "," + entry(0, 128, n) + "]"
+		if _, _, _, err := ParseBenchJSON([]byte(js)); err == nil {
+			t.Errorf("%d samples: no error", n)
+		}
+	}
+	js := "[" + entry(512, 0, 7) + "," + entry(0, 128, 7) + "]"
+	if _, _, _, err := ParseBenchJSON([]byte(js)); err != nil {
+		t.Errorf("7 samples: %v", err)
+	}
+}
