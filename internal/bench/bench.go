@@ -85,6 +85,9 @@ type DepthResult struct {
 	Reason                      string
 	PP, TG                      *Metric
 	SensorsBefore, SensorsAfter []sensors.Reading
+	// Memory is what llama.cpp reserved, read from the depth's log (nil
+	// when the depth never ran).
+	Memory *Memory
 }
 
 // Progress is called with done == nil when a depth starts running, and with its
@@ -162,8 +165,9 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		if opt.Sensors != nil && ctx.Err() == nil {
 			after = opt.Sensors(ctx)
 		}
+		mem := ParseMemory(stderr.String())
 		report := func(r DepthResult) {
-			r.SensorsBefore, r.SensorsAfter = before, after
+			r.SensorsBefore, r.SensorsAfter, r.Memory = before, after, &mem
 			report(r)
 		}
 
@@ -192,8 +196,8 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		report(DepthResult{Depth: depth, Status: "ok", PP: &pp, TG: &tg})
 		if observed == nil {
 			fromLog := ParseLog(stderr.String())
-			settings.LayersOffloaded, settings.LayersTotal = fromLog.LayersOffloaded, fromLog.LayersTotal
-			settings.FlashAttention = fromLog.FlashAttention
+			settings.LayersOffloaded, settings.LayersTotal, settings.LayersUnknown = fromLog.LayersOffloaded, fromLog.LayersTotal, fromLog.LayersUnknown
+			settings.FlashAttention, settings.FlashAttentionUnknown = fromLog.FlashAttention, fromLog.FlashAttentionUnknown
 			observed = &settings
 		}
 	}

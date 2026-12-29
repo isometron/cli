@@ -41,10 +41,15 @@
       "status": "error",
       "reason": "llama-bench exited with status 1",
       "sensors_before": null,
-      "sensors_after": null
+      "sensors_after": null,
+      "memory": null
     }
   ],
   "flags": [],
   "warnings": [],
-  "raw_log": ""
+  "raw_log": "",
+  "log_omitted": {
+    "create_tensor": 0,
+    "llama_graph_n_input_tensors": 0
+  }
 }

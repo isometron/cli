@@ -437,3 +437,24 @@ func TestUnknownLMStudioWarnsWithNote(t *testing.T) {
 		t.Errorf("no LM Studio note:\n%s", out.String())
 	}
 }
+
+// Review focus 5: what the log didn't say is reported under the summary.
+func TestNotRecordedNotes(t *testing.T) {
+	model := 2680.0
+	obs := &bench.Observed{Backend: "Metal", LayersUnknown: true}
+	results := []bench.DepthResult{
+		{Depth: 0, Status: "ok", Memory: &bench.Memory{ModelMiB: &model}},
+		{Depth: 8192, Status: "did_not_fit", Reason: "out of memory", Memory: &bench.Memory{}},
+	}
+	got := notRecordedNotes("qwen3-4b", obs, results)
+	want := []string{
+		"qwen3-4b: llama.cpp's log didn't say how many layers ran on the GPU, so that wasn't recorded",
+		"qwen3-4b: llama.cpp's log didn't show the context cache and working buffers at depth 0, so they weren't recorded",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("notes = %q\nwant %q", got, want)
+	}
+	if got := notRecordedNotes("qwen3-4b", &bench.Observed{Backend: "Metal"}, nil); len(got) != 0 {
+		t.Errorf("all recorded: %q", got)
+	}
+}

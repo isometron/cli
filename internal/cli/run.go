@@ -237,6 +237,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		notes = append(notes, runNotes(m.ID, r.Flags, r.Warnings)...)
+		notes = append(notes, notRecordedNotes(m.ID, observed, results)...)
 		row := summary.Row{ModelID: m.ID, Results: results}
 		if observed != nil {
 			row.Backend = observed.Backend
@@ -339,11 +340,43 @@ func runNotes(modelID string, flags, warnings []string) []string {
 	return notes
 }
 
+// notRecordedNotes say which settings and memory figures llama.cpp's log
+// didn't show (a changed log format), so they weren't recorded. Memory is
+// only expected from depths that ran to the end.
+func notRecordedNotes(modelID string, o *bench.Observed, results []bench.DepthResult) []string {
+	var notes []string
+	if o != nil && o.LayersUnknown {
+		notes = append(notes, fmt.Sprintf("%s: llama.cpp's log didn't say how many layers ran on the GPU, so that wasn't recorded", modelID))
+	}
+	if o != nil && o.FlashAttentionUnknown {
+		notes = append(notes, fmt.Sprintf("%s: llama.cpp's log didn't say whether flash attention was on, so that wasn't recorded", modelID))
+	}
+	for _, d := range results {
+		if d.Status != "ok" || d.Memory == nil {
+			continue
+		}
+		missing := d.Memory.Missing()
+		if len(missing) == 0 {
+			continue
+		}
+		what, verb := missing[0], "it wasn't"
+		if len(missing) > 1 {
+			what, verb = strings.Join(missing[:len(missing)-1], ", ")+" and "+missing[len(missing)-1], "they weren't"
+		}
+		notes = append(notes, fmt.Sprintf("%s: llama.cpp's log didn't show the %s at depth %s, so %s recorded", modelID, what, summary.DepthLabel(d.Depth), verb))
+	}
+	return notes
+}
+
 // cpuFallbackBox is the loud warning for a machine with a GPU that ran on the CPU.
 func cpuFallbackBox(modelID string, o *bench.Observed) string {
+	layers := fmt.Sprintf("backend %s, %d/%d layers on the GPU", o.Backend, o.LayersOffloaded, o.LayersTotal)
+	if o.LayersUnknown {
+		layers = fmt.Sprintf("backend %s (layers on the GPU not recorded)", o.Backend)
+	}
 	return box(
 		"WARNING: "+modelID+" did not run fully on the GPU",
-		fmt.Sprintf("backend %s, %d/%d layers on the GPU", o.Backend, o.LayersOffloaded, o.LayersTotal),
+		layers,
 		"This result is flagged cpu_fallback and won't be compared.",
 		"Check that llama.cpp was built with GPU support.",
 	)

@@ -31,11 +31,15 @@ type Metric struct {
 	SamplesTPS []float64
 }
 
-// Observed are the settings the runtime actually used.
+// Observed are the settings the runtime actually used. LayersUnknown and
+// FlashAttentionUnknown are set when the log had no line for them (a
+// changed llama.cpp): those settings are then not recorded.
 type Observed struct {
 	Backend                      string
 	LayersOffloaded, LayersTotal int
+	LayersUnknown                bool
 	FlashAttention               bool
+	FlashAttentionUnknown        bool
 	TypeK, TypeV                 string
 	Batch, UBatch, Threads       int
 	SplitMode                    string
@@ -133,13 +137,15 @@ var (
 // ParseLog reads the layers actually offloaded and whether flash attention
 // was actually enabled from llama-bench's verbose log.
 func ParseLog(stderr string) Observed {
-	var o Observed
+	o := Observed{LayersUnknown: true, FlashAttentionUnknown: true}
 	if m := offloadedRe.FindStringSubmatch(stderr); m != nil {
 		o.LayersOffloaded, _ = strconv.Atoi(m[1])
 		o.LayersTotal, _ = strconv.Atoi(m[2])
+		o.LayersUnknown = false
 	}
 	if m := flashAttnRe.FindStringSubmatch(stderr); m != nil {
 		o.FlashAttention = m[1] == "enabled" || m[1] == "1" || m[1] == "true"
+		o.FlashAttentionUnknown = false
 	}
 	return o
 }

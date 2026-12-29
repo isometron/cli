@@ -17,7 +17,8 @@
     "results",
     "flags",
     "warnings",
-    "raw_log"
+    "raw_log",
+    "log_omitted"
   ],
   "properties": {
     "schema_version": {
@@ -244,15 +245,24 @@
           ],
           "properties": {
             "gpu_layers_offloaded": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0
             },
             "gpu_layers_total": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0
             },
             "flash_attention": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "null"
+              ]
             },
             "kv_cache_type_k": {
               "type": "string"
@@ -310,6 +320,24 @@
     "raw_log": {
       "type": "string",
       "description": "Full runtime output with the user's home directory replaced by ~."
+    },
+    "log_omitted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "llama_graph_n_input_tensors",
+        "create_tensor"
+      ],
+      "properties": {
+        "llama_graph_n_input_tensors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "create_tensor": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     }
   },
   "$defs": {
@@ -404,6 +432,9 @@
             },
             "sensors_after": {
               "$ref": "#/$defs/readings"
+            },
+            "memory": {
+              "$ref": "#/$defs/memory"
             }
           }
         },
@@ -431,6 +462,9 @@
             },
             "sensors_after": {
               "$ref": "#/$defs/readings"
+            },
+            "memory": {
+              "$ref": "#/$defs/memory"
             }
           }
         }
@@ -474,6 +508,53 @@
                   "chip"
                 ]
               }
+            }
+          }
+        }
+      ]
+    },
+    "memory": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "model_mib",
+            "context_cache_mib",
+            "working_buffers_mib",
+            "total_mib"
+          ],
+          "properties": {
+            "model_mib": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "context_cache_mib": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "working_buffers_mib": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "total_mib": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
             }
           }
         }

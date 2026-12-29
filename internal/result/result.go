@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -35,6 +36,8 @@ type Result struct {
 	Flags         []string      `json:"flags"`
 	Warnings      []string      `json:"warnings"`
 	RawLog        string        `json:"raw_log"`
+	// LogOmitted counts the verbose debug lines left out of RawLog, by name.
+	LogOmitted map[string]int `json:"log_omitted"`
 }
 
 type Hardware struct {
@@ -78,10 +81,12 @@ type Model struct {
 	Quantization string `json:"quantization"`
 }
 
+// Settings the runtime actually used. A null setting was not recorded: its
+// line wasn't in llama.cpp's log.
 type Settings struct {
-	GPULayersOffloaded int    `json:"gpu_layers_offloaded"`
-	GPULayersTotal     int    `json:"gpu_layers_total"`
-	FlashAttention     bool   `json:"flash_attention"`
+	GPULayersOffloaded *int   `json:"gpu_layers_offloaded"`
+	GPULayersTotal     *int   `json:"gpu_layers_total"`
+	FlashAttention     *bool  `json:"flash_attention"`
 	KVCacheTypeK       string `json:"kv_cache_type_k"`
 	KVCacheTypeV       string `json:"kv_cache_type_v"`
 	BatchSize          int    `json:"batch_size"`
@@ -101,6 +106,30 @@ type DepthResult struct {
 	TG            *Metric   `json:"tg,omitempty"`
 	SensorsBefore []Reading `json:"sensors_before"`
 	SensorsAfter  []Reading `json:"sensors_after"`
+	Memory        *Memory   `json:"memory"`
+}
+
+// Memory is what llama.cpp reserved at one depth, in MiB, read from its log;
+// a null figure was not recorded. Null as a whole when the depth never ran.
+type Memory struct {
+	ModelMiB          *float64 `json:"model_mib"`
+	ContextCacheMiB   *float64 `json:"context_cache_mib"`
+	WorkingBuffersMiB *float64 `json:"working_buffers_mib"`
+	TotalMiB          *float64 `json:"total_mib"`
+}
+
+func toMemory(m *bench.Memory) *Memory {
+	if m == nil {
+		return nil
+	}
+	r := func(p *float64) *float64 { // to 0.01 MiB, as llama.cpp prints them
+		if p == nil {
+			return nil
+		}
+		v := math.Round(*p*100) / 100
+		return &v
+	}
+	return &Memory{ModelMiB: r(m.ModelMiB), ContextCacheMiB: r(m.ContextMiB), WorkingBuffersMiB: r(m.WorkingMiB), TotalMiB: r(m.TotalMiB)}
 }
 
 // Metric is one measurement: every repeat in SamplesTPS, and the median and
@@ -144,6 +173,7 @@ const unknownBackend = "unknown"
 func New(machine hw.Machine, model spec.Model, build bench.Build, observed *bench.Observed, results []bench.DepthResult, rawLog string, sc Scrubber, now time.Time) Result {
 	s := sc.Scrub
 	h := newHeader(machine, model, build, sc, now)
+	kept, omitted := bench.TrimLog(rawLog)
 	r := Result{
 		SchemaVersion: h.SchemaVersion,
 		SpecVersion:   h.SpecVersion,
@@ -153,24 +183,28 @@ func New(machine hw.Machine, model spec.Model, build bench.Build, observed *benc
 		Software:      h.Software,
 		Model:         h.Model,
 		Results:       make([]DepthResult, 0, len(results)),
-		RawLog:        s(rawLog),
+		RawLog:        s(kept),
+		LogOmitted:    omitted,
 	}
 	if observed != nil {
 		r.Software.Runtime.Backend = observed.Backend
 		r.Settings = &Settings{
-			GPULayersOffloaded: observed.LayersOffloaded,
-			GPULayersTotal:     observed.LayersTotal,
-			FlashAttention:     observed.FlashAttention,
-			KVCacheTypeK:       observed.TypeK,
-			KVCacheTypeV:       observed.TypeV,
-			BatchSize:          observed.Batch,
-			UBatchSize:         observed.UBatch,
-			Threads:            observed.Threads,
-			SplitMode:          observed.SplitMode,
+			KVCacheTypeK: observed.TypeK,
+			KVCacheTypeV: observed.TypeV,
+			BatchSize:    observed.Batch,
+			UBatchSize:   observed.UBatch,
+			Threads:      observed.Threads,
+			SplitMode:    observed.SplitMode,
+		}
+		if !observed.LayersUnknown {
+			r.Settings.GPULayersOffloaded, r.Settings.GPULayersTotal = &observed.LayersOffloaded, &observed.LayersTotal
+		}
+		if !observed.FlashAttentionUnknown {
+			r.Settings.FlashAttention = &observed.FlashAttention
 		}
 	}
 	for _, d := range results {
-		out := DepthResult{Depth: d.Depth, Status: d.Status, SensorsBefore: toReadings(d.SensorsBefore), SensorsAfter: toReadings(d.SensorsAfter)}
+		out := DepthResult{Depth: d.Depth, Status: d.Status, SensorsBefore: toReadings(d.SensorsBefore), SensorsAfter: toReadings(d.SensorsAfter), Memory: toMemory(d.Memory)}
 		if d.Status == "ok" {
 			out.PP, out.TG = toMetric(d.PP), toMetric(d.TG)
 		} else {
@@ -304,18 +338,19 @@ const KindSustained = "sustained"
 // SustainedFile is the sustained test's result file: the same run, hardware,
 // software and model blocks as a model's result, and the sustained speed.
 type SustainedFile struct {
-	SchemaVersion string        `json:"schema_version"`
-	SpecVersion   string        `json:"spec_version"`
-	CLIVersion    string        `json:"cli_version"`
-	MeasuredAt    string        `json:"measured_at"`
-	Kind          string        `json:"kind"`
-	Hardware      Hardware      `json:"hardware"`
-	Software      Software      `json:"software"`
-	Model         Model         `json:"model"`
-	Sustained     SustainedData `json:"sustained"`
-	Flags         []string      `json:"flags"`
-	Warnings      []string      `json:"warnings"`
-	RawLog        string        `json:"raw_log"`
+	SchemaVersion string         `json:"schema_version"`
+	SpecVersion   string         `json:"spec_version"`
+	CLIVersion    string         `json:"cli_version"`
+	MeasuredAt    string         `json:"measured_at"`
+	Kind          string         `json:"kind"`
+	Hardware      Hardware       `json:"hardware"`
+	Software      Software       `json:"software"`
+	Model         Model          `json:"model"`
+	Sustained     SustainedData  `json:"sustained"`
+	Flags         []string       `json:"flags"`
+	Warnings      []string       `json:"warnings"`
+	RawLog        string         `json:"raw_log"`
+	LogOmitted    map[string]int `json:"log_omitted"`
 }
 
 // SustainedData is the sustained test's outcome. DropPct is how much slower
@@ -357,8 +392,9 @@ func NewSustained(machine hw.Machine, model spec.Model, build bench.Build, st be
 			SensorsBefore:  toReadings(st.SensorsBefore),
 			SensorsAfter:   toReadings(st.SensorsAfter),
 		},
-		RawLog: sc.Scrub(st.RawLog),
 	}
+	kept, omitted := bench.TrimLog(st.RawLog)
+	r.RawLog, r.LogOmitted = sc.Scrub(kept), omitted
 	for _, x := range st.Samples {
 		r.Sustained.Samples = append(r.Sustained.Samples, SustainedSample{OffsetS: x.OffsetS, TPS: x.TPS})
 	}

@@ -34,7 +34,8 @@ func Checks(machine hw.Machine, observed *bench.Observed, results []bench.DepthR
 	flags, warnings = []string{}, []string{}
 
 	hasGPU := len(machine.GPUs) > 0 || machine.AppleChip != ""
-	if hasGPU && observed != nil && (observed.Backend == "CPU" || observed.LayersOffloaded < observed.LayersTotal) {
+	partial := observed != nil && !observed.LayersUnknown && observed.LayersOffloaded < observed.LayersTotal
+	if hasGPU && observed != nil && (observed.Backend == "CPU" || partial) {
 		flags = append(flags, FlagCPUFallback)
 	}
 

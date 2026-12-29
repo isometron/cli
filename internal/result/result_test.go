@@ -408,3 +408,50 @@ func TestSensorsPerDepth(t *testing.T) {
 		}
 	}
 }
+
+// The raw log is written without the two omitted line types, which are
+// counted; memory is written per depth, null where it wasn't recorded.
+func TestLogTrimmedAndMemoryPerDepth(t *testing.T) {
+	raw := "=== llama-bench -m /Users/dylan/q.gguf\ncreate_tensor: loading tensor blk.0\nllama_graph_n_input_tensors: x\nllama_graph_n_input_tensors: y\nload_tensors: offloaded 37/37 layers to GPU\n"
+	model, ctx, work := 2680.19, 72.0, 337.79
+	total := model + ctx + work
+	d0 := okDepth(0, metric(36, 36, 36, 36, 36, 36, 36))
+	d0.Memory = &bench.Memory{ModelMiB: &model, ContextMiB: &ctx, WorkingMiB: &work, TotalMiB: &total}
+	d1 := okDepth(8192, metric(24, 24, 24, 24, 24, 24, 24))
+	d1.Memory = &bench.Memory{ModelMiB: &model}
+	r := New(m4, qwen4b(t), build, metalObserved(), []bench.DepthResult{d0, d1}, raw, Scrubber{Homes: []string{"/Users/dylan"}}, measure)
+	if strings.Contains(r.RawLog, "create_tensor") || strings.Contains(r.RawLog, "llama_graph") || !strings.Contains(r.RawLog, "-m ~/q.gguf") || !strings.Contains(r.RawLog, "offloaded 37/37") {
+		t.Errorf("raw log = %q", r.RawLog)
+	}
+	if r.LogOmitted["create_tensor"] != 1 || r.LogOmitted["llama_graph_n_input_tensors"] != 2 {
+		t.Errorf("log_omitted = %v", r.LogOmitted)
+	}
+	b, _ := Marshal(r)
+	for _, want := range []string{`"model_mib": 2680.19`, `"context_cache_mib": 72`, `"working_buffers_mib": 337.79`, `"total_mib": 3089.98`, `"context_cache_mib": null`, `"total_mib": null`, `"log_omitted": {`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("result lacks %s", want)
+		}
+	}
+}
+
+// Review focus 5: settings whose log line was missing are null ("not
+// recorded"), never 0 or false; the CPU-fallback check then rests on the backend.
+func TestSettingsNotRecordedAreNull(t *testing.T) {
+	obs := metalObserved()
+	obs.LayersOffloaded, obs.LayersTotal, obs.LayersUnknown = 0, 0, true
+	obs.FlashAttention, obs.FlashAttentionUnknown = false, true
+	r := New(m4, qwen4b(t), build, obs, []bench.DepthResult{okDepth(0, metric(36, 36, 36, 36, 36, 36, 36))}, "", Scrubber{}, measure)
+	b, _ := Marshal(r)
+	for _, want := range []string{`"gpu_layers_offloaded": null`, `"gpu_layers_total": null`, `"flash_attention": null`, `"backend": "Metal"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("result lacks %s", want)
+		}
+	}
+	if len(r.Flags) != 0 {
+		t.Errorf("flags = %v: unknown layers on Metal must not flag cpu_fallback", r.Flags)
+	}
+	obs.Backend = "CPU"
+	if flags, _ := Checks(m4, obs, nil); !slices.Contains(flags, FlagCPUFallback) {
+		t.Error("CPU backend on an Apple chip must still flag cpu_fallback")
+	}
+}
