@@ -88,6 +88,10 @@ type DepthResult struct {
 	// Memory is what llama.cpp reserved, read from the depth's log (nil
 	// when the depth never ran).
 	Memory *Memory
+	// Predicted is set on a "did_not_fit" depth that wasn't attempted because
+	// its memory need (NeedMiB) is more than the usable memory (UsableMiB).
+	Predicted          bool
+	NeedMiB, UsableMiB int64
 }
 
 // Progress is called with done == nil when a depth starts running, and with its
@@ -121,6 +125,9 @@ type Options struct {
 	// Sensors reads power, temperature and throttle state; it is called just
 	// before and just after each depth runs.
 	Sensors func(context.Context) []sensors.Reading
+	// Fits predicts whether a depth fits in memory, with the need and the
+	// usable memory in MiB. A depth predicted not to fit isn't attempted.
+	Fits func(depth int) (fits bool, needMiB, usableMiB int64)
 }
 
 // RunModel runs llama-bench once per spec depth, after a Cooldown pause.
@@ -140,6 +147,12 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		if depth+spec.PromptTokens+spec.GenTokens > maxContext {
 			report(DepthResult{Depth: depth, Status: "did_not_fit", Reason: "exceeds model max context"})
 			continue
+		}
+		if opt.Fits != nil {
+			if fits, need, usable := opt.Fits(depth); !fits {
+				report(DepthResult{Depth: depth, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: need, UsableMiB: usable})
+				continue
+			}
 		}
 		if opt.Cooling != nil {
 			opt.Cooling(depth, Cooldown)

@@ -161,6 +161,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return true
 	}
 	scrubber := result.CurrentScrubber()
+	usable := fit.UsableMemory(machine)
 
 	var rows []summary.Row
 	var notes []string
@@ -210,7 +211,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		cooling := func(depth int, pause time.Duration) {
 			fmt.Fprintln(stdout, coolingLine(m.ID, depth, pause))
 		}
-		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, bench.Options{Progress: progress, Cooling: cooling, Sensors: readSensors})
+		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, bench.Options{Progress: progress, Cooling: cooling, Sensors: readSensors, Fits: fitsAt(m, usable)})
 		if interrupted(m.ID) {
 			failed = true
 			break
@@ -338,6 +339,12 @@ func runNotes(modelID string, flags, warnings []string) []string {
 		notes = append(notes, fmt.Sprintf("%s: unstable (a metric varied by more than 10%% across repeats 3-7; close other apps and run again)", modelID))
 	}
 	return notes
+}
+
+// fitsAt predicts, before each depth, whether model fits in usable bytes
+// (spec v0.2 section 6).
+func fitsAt(m spec.Model, usable int64) func(int) (bool, int64, int64) {
+	return func(depth int) (bool, int64, int64) { return fit.DepthFits(m, depth, usable) }
 }
 
 // notRecordedNotes say which settings and memory figures llama.cpp's log
@@ -514,6 +521,8 @@ func progressLine(modelID string, depth int, done *bench.DepthResult, now time.T
 		return fmt.Sprintf("%s: depth %s started (%s)", modelID, label, now.Format("15:04"))
 	case done.Status == "ok":
 		return fmt.Sprintf("%s: depth %s done in %s: PP %s, TG %s", modelID, label, took.Round(time.Second), summary.FormatMetric(done.PP), summary.FormatMetric(done.TG))
+	case done.Status == "did_not_fit" && done.Predicted:
+		return fmt.Sprintf("%s: depth %s %s; not attempted", modelID, label, summary.DidNotFit(*done))
 	case done.Status == "did_not_fit":
 		return fmt.Sprintf("%s: depth %s did not fit (%s)", modelID, label, done.Reason)
 	default:
@@ -561,9 +570,9 @@ func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Mo
 			}
 			return nil, fmt.Errorf("unknown model %q; valid IDs: %s", id, strings.Join(ids, ", "))
 		}
-		if !fit.Fits(m, usable) {
+		if fits, needMiB, _ := fit.DepthFits(m, 0, usable); !fits {
 			q := fmt.Sprintf("%s likely won't fit (needs ~%.1f GB, you have %.1f GB usable). Continue?",
-				m.ID, float64(fit.Required(m))/1e9, float64(usable)/1e9)
+				m.ID, float64(needMiB)*(1<<20)/1e9, float64(usable)/1e9)
 			if !prompt.Confirm(stdin, stdout, q, isInteractive(), o.yes, false) {
 				if !isInteractive() || o.yes {
 					fmt.Fprintln(stdout, q+" no")

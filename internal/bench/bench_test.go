@@ -507,3 +507,49 @@ func TestRunModelReadsSensorsAroundEachDepth(t *testing.T) {
 		t.Errorf("a depth that never ran has sensors: %+v", results[1])
 	}
 }
+
+// Review focus 3: a depth predicted not to fit is never attempted (no
+// pause, no llama-bench) and says "predicted" with both figures.
+func TestPredictedDidNotFitSkipsDepth(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "calls")
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`echo "$@" >> "`+marker+`"; cat "`+dir+`/ok.json"`)
+	pauses := 0
+	opt := Options{
+		Cooling: func(int, time.Duration) { pauses++ },
+		Fits: func(depth int) (bool, int64, int64) {
+			return depth < 32768, 8539, 6144
+		},
+	}
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := results[2]
+	if r.Status != "did_not_fit" || !r.Predicted || r.NeedMiB != 8539 || r.UsableMiB != 6144 || r.Reason != "predicted not to fit" {
+		t.Errorf("32K = %+v, want predicted did_not_fit with 8539 / 6144 MiB", r)
+	}
+	if results[0].Predicted || results[1].Predicted || results[1].Status != "ok" {
+		t.Errorf("0/8K = %+v / %+v", results[0], results[1])
+	}
+	calls, _ := os.ReadFile(marker)
+	if strings.Contains(string(calls), "-d 32768") || pauses != 2 {
+		t.Errorf("32K was attempted (%d pauses):\n%s", pauses, calls)
+	}
+}
+
+// A depth that was attempted and ran out of memory stays plain "did not
+// fit", without the prediction's figures.
+func TestAttemptedDidNotFitStaysUnpredicted(t *testing.T) {
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`cat "`+dir+`/oom.log" >&2; exit 1`)
+	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, Options{Fits: func(int) (bool, int64, int64) { return true, 3399, 6144 }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range results {
+		if r.Status != "did_not_fit" || r.Predicted || r.NeedMiB != 0 || r.UsableMiB != 0 {
+			t.Errorf("depth %d = %+v, want an unpredicted did_not_fit", r.Depth, r)
+		}
+	}
+}

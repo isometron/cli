@@ -107,6 +107,12 @@ type DepthResult struct {
 	SensorsBefore []Reading `json:"sensors_before"`
 	SensorsAfter  []Reading `json:"sensors_after"`
 	Memory        *Memory   `json:"memory"`
+	// Predicted is set on every "did_not_fit": true when the depth wasn't
+	// attempted because NeedMiB (memory needed plus margin) is more than
+	// UsableMiB, false when it was attempted and failed.
+	Predicted *bool  `json:"predicted,omitempty"`
+	NeedMiB   *int64 `json:"need_mib,omitempty"`
+	UsableMiB *int64 `json:"usable_mib,omitempty"`
 }
 
 // Memory is what llama.cpp reserved at one depth, in MiB, read from its log;
@@ -209,6 +215,14 @@ func New(machine hw.Machine, model spec.Model, build bench.Build, observed *benc
 			out.PP, out.TG = toMetric(d.PP), toMetric(d.TG)
 		} else {
 			out.Reason = s(d.Reason)
+		}
+		if d.Status == "did_not_fit" {
+			predicted := d.Predicted
+			out.Predicted = &predicted
+			if predicted {
+				need, usable := d.NeedMiB, d.UsableMiB
+				out.NeedMiB, out.UsableMiB = &need, &usable
+			}
 		}
 		r.Results = append(r.Results, out)
 	}

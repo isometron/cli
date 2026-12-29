@@ -465,6 +465,17 @@
             },
             "memory": {
               "$ref": "#/$defs/memory"
+            },
+            "predicted": {
+              "type": "boolean"
+            },
+            "need_mib": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "usable_mib": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         }

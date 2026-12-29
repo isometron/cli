@@ -7,7 +7,16 @@ import (
 	"github.com/isometron/cli/internal/spec"
 )
 
-const gib = 1 << 30
+const (
+	mib = 1 << 20
+	gib = 1 << 30
+)
+
+// estimatedCacheBytesPerToken estimates the context cache per token of depth
+// for a model whose memory need isn't measured yet. It is the smallest seen
+// among the standard models in v0.1 logs (gpt-oss-20b, ~24 KiB; qwen3-4b is
+// 144 KiB), so the estimate only skips a depth that cannot fit.
+const estimatedCacheBytesPerToken = 24 << 10
 
 // UsableMemory is the memory a model can use: total VRAM on NVIDIA machines,
 // 75% of unified memory on Apple Silicon (macOS limits GPU memory), and
@@ -33,7 +42,24 @@ func Required(model spec.Model) int64 {
 	return model.GGUF.SizeBytes*11/10 + gib
 }
 
-// Fits reports whether model is likely to load in usable bytes.
+// Fits reports whether model is likely to load in usable bytes: whether its
+// depth-0 need fits (the model-selection rule).
 func Fits(model spec.Model, usable int64) bool {
-	return Required(model) <= usable
+	fits, _, _ := DepthFits(model, 0, usable)
+	return fits
+}
+
+// DepthFits reports whether model fits at depth in usable bytes (spec v0.2
+// section 6), with the need and the usable memory in MiB. The need is the
+// published memory needed at that depth plus a 10% margin; when it isn't
+// measured yet (0 or missing), it is Required plus an estimated context
+// cache for the depth.
+func DepthFits(model spec.Model, depth int, usable int64) (fits bool, needMiB, usableMiB int64) {
+	var need int64 // bytes
+	if measured := model.MemoryNeededMiB[depth]; measured > 0 {
+		need = (measured*11 + 9) / 10 * mib // +10%, rounded up to a MiB
+	} else {
+		need = Required(model) + int64(depth)*estimatedCacheBytesPerToken
+	}
+	return need <= usable, (need + mib - 1) / mib, usable / mib
 }

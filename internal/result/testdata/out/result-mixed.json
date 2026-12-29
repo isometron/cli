@@ -89,7 +89,8 @@
       "reason": "out of memory",
       "sensors_before": null,
       "sensors_after": null,
-      "memory": null
+      "memory": null,
+      "predicted": false
     },
     {
       "depth": 32768,

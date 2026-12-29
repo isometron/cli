@@ -46,7 +46,7 @@ func Table(machine hw.Machine, build bench.Build, rows []Row) string {
 			case "ok":
 				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.ModelID, DepthLabel(d.Depth), FormatMetric(d.PP), FormatMetric(d.TG))
 			case "did_not_fit":
-				fmt.Fprintf(tw, "%s\t%s\tdid not fit\n", r.ModelID, DepthLabel(d.Depth))
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", r.ModelID, DepthLabel(d.Depth), DidNotFit(d))
 			default:
 				fmt.Fprintf(tw, "%s\t%s\terror: %s\n", r.ModelID, DepthLabel(d.Depth), d.Reason)
 			}
@@ -54,6 +54,16 @@ func Table(machine hw.Machine, build bench.Build, rows []Row) string {
 	}
 	tw.Flush()
 	return b.String()
+}
+
+// DidNotFit describes a "did_not_fit" depth: "did not fit" when it was
+// attempted, or, when predicted, "didn't fit (needs ~9.0 GB, ~6.4 GB usable)".
+func DidNotFit(d bench.DepthResult) string {
+	if !d.Predicted {
+		return "did not fit"
+	}
+	gb := func(mib int64) float64 { return float64(mib) * (1 << 20) / 1e9 }
+	return fmt.Sprintf("didn't fit (needs ~%.1f GB, ~%.1f GB usable)", gb(d.NeedMiB), gb(d.UsableMiB))
 }
 
 // DepthLabel shows 8192 as "8K" and 32768 as "32K".

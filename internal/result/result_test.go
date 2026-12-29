@@ -455,3 +455,21 @@ func TestSettingsNotRecordedAreNull(t *testing.T) {
 		t.Error("CPU backend on an Apple chip must still flag cpu_fallback")
 	}
 }
+
+// Review focus 3: the file says whether a "did not fit" was predicted, with
+// both figures, and an attempted one says predicted false without them.
+func TestPredictedDidNotFitInFile(t *testing.T) {
+	r := New(pi, qwen4b(t), build, &bench.Observed{Backend: "CPU", LayersTotal: 37}, []bench.DepthResult{
+		{Depth: 8192, Status: "did_not_fit", Reason: "out of memory (killed by the system)"},
+		{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 8539, UsableMiB: 6144},
+	}, "", Scrubber{}, measure)
+	if a, p := r.Results[0], r.Results[1]; a.Predicted == nil || *a.Predicted || a.NeedMiB != nil || p.Predicted == nil || !*p.Predicted || *p.NeedMiB != 8539 || *p.UsableMiB != 6144 {
+		t.Errorf("attempted %+v, predicted %+v", a, p)
+	}
+	b, _ := Marshal(r)
+	for _, want := range []string{`"predicted": true`, `"need_mib": 8539`, `"usable_mib": 6144`, `"predicted": false`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("file lacks %s", want)
+		}
+	}
+}
