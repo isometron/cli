@@ -105,7 +105,7 @@
         "flags": {"$ref": "#/$defs/flags"},
         "warnings": {"type": "array", "maxItems": 0},
         "raw_log": {"$ref": "#/$defs/raw_log"},
-        "log_omitted": {"$ref": "#/$defs/log_omitted"}
+        "log_omitted": {"$ref": "#/$defs/sustained_log_omitted"}
       }
     },
 
@@ -184,7 +184,7 @@
 
     "raw_log": {
       "type": "string",
-      "description": "The runtime's output with the privacy scrubbing applied (home folder as ~, username as <user>), without the line types counted in log_omitted."
+      "description": "The runtime's output with the privacy scrubbing applied (home folder as ~, username as <user>), without the line types counted in log_omitted. In a sustained file: the first run's output, and the output of any later run that failed (section 8)."
     },
 
     "log_omitted": {
@@ -195,6 +195,18 @@
       "properties": {
         "llama_graph_n_input_tensors": {"type": "integer", "minimum": 0},
         "create_tensor": {"type": "integer", "minimum": 0}
+      }
+    },
+
+    "sustained_log_omitted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["llama_graph_n_input_tensors", "create_tensor", "sustained_runs_after_first"],
+      "description": "A sustained file's log_omitted: the two debug line types, and how many runs after the first had their output left out of raw_log (section 8).",
+      "properties": {
+        "llama_graph_n_input_tensors": {"type": "integer", "minimum": 0},
+        "create_tensor": {"type": "integer", "minimum": 0},
+        "sustained_runs_after_first": {"type": "integer", "minimum": 0}
       }
     },
 

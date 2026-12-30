@@ -29,6 +29,7 @@ func sustainedBench(t *testing.T, tps []float64) (bin, calls string) {
 	bin = fakeBench(t, fakeHelp+`echo "$@" >> "`+calls+`"
 n=$(wc -l < "`+calls+`" | tr -d ' ')
 v=$(sed -n "${n}p" "`+dir+`/values")
+echo "start-up line of run $n" >&2
 echo '[{"n_prompt":0,"n_gen":128,"backends":"MTL,BLAS","n_batch":2048,"n_ubatch":512,"n_threads":4,"type_k":"f16","type_v":"f16","split_mode":"layer","samples_ts":['$v']}]'
 `)
 	return bin, calls
@@ -69,7 +70,7 @@ func TestSustainedMediansAndDrop(t *testing.T) {
 	bin, calls := sustainedBench(t, tps)
 	fakeClock(t, 10*time.Second)
 
-	s, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute)
+	s, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestSustainedMediansAndDrop(t *testing.T) {
 // context's error and no result.
 func TestSustainedStopsOnFailureAndInterrupt(t *testing.T) {
 	bin := fakeBench(t, fakeHelp+`echo "error: failed to load model" >&2; exit 3`)
-	if _, err := Sustained(context.Background(), bin, "/q.gguf", time.Minute); err == nil || !strings.Contains(err.Error(), "failed to load model") {
+	if _, err := Sustained(context.Background(), bin, "/q.gguf", time.Minute, 0); err == nil || !strings.Contains(err.Error(), "failed to load model") {
 		t.Errorf("err = %v, want llama.cpp's error line", err)
 	}
 
@@ -107,8 +108,49 @@ func TestSustainedStopsOnFailureAndInterrupt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(200*time.Millisecond, cancel)
 	start := time.Now()
-	_, err := Sustained(ctx, slow, "/q.gguf", 10*time.Minute)
+	_, err := Sustained(ctx, slow, "/q.gguf", 10*time.Minute, 0)
 	if !errors.Is(err, context.Canceled) || time.Since(start) > 3*time.Second {
 		t.Errorf("err = %v after %s, want context.Canceled promptly", err, time.Since(start))
+	}
+}
+
+// Spec v0.2 section 8: the sustained file's raw log keeps the first run's full
+// output; later runs' output is left out and counted. On the M4 MacBook Air,
+// ~40 Metal start-up lines repeated for 143 runs made a 558 KB file.
+func TestSustainedKeepsOnlyTheFirstRunsLog(t *testing.T) {
+	bin, _ := sustainedBench(t, []float64{36.5, 36.4, 36.3, 36.2, 36.1})
+	fakeClock(t, 2*time.Minute+30*time.Second)
+	s, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute, 13)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Samples) != 4 || s.RunsAfterFirstOmitted != 3 {
+		t.Errorf("%d samples, %d runs omitted; want 4 and 3", len(s.Samples), s.RunsAfterFirstOmitted)
+	}
+	if !strings.Contains(s.RawLog, "start-up line of run 1\n") || strings.Contains(s.RawLog, "run 2") {
+		t.Errorf("raw log should hold run 1's output only:\n%s", s.RawLog)
+	}
+	if !strings.HasPrefix(s.RawLog, "=== llama-bench -m /q.gguf -p 0 -n 128 -d 0 -r 1 -ngl 999 -fa on -ctk f16 -ctv f16 -b 2048 -ub 512 -t 13 -o json (run back to back") {
+		t.Errorf("raw log header = %q", strings.SplitN(s.RawLog, "\n", 2)[0])
+	}
+}
+
+// A later run that fails keeps its output in the raw log: errors stay visible.
+func TestSustainedKeepsAFailedLaterRunsLog(t *testing.T) {
+	dir := t.TempDir()
+	count := filepath.Join(dir, "n")
+	bin := fakeBench(t, fakeHelp+`echo x >> "`+count+`"; n=$(wc -l < "`+count+`" | tr -d ' ')
+echo "start-up line of run $n" >&2
+if [ "$n" -ge 3 ]; then echo "error: GPU lost" >&2; exit 1; fi
+echo '[{"n_prompt":0,"n_gen":128,"backends":"CUDA","n_batch":2048,"n_ubatch":512,"n_threads":13,"type_k":"f16","type_v":"f16","split_mode":"layer","samples_ts":[200]}]'
+`)
+	fakeClock(t, 10*time.Second)
+	s, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute, 0)
+	if err == nil || !strings.Contains(err.Error(), "GPU lost") {
+		t.Fatalf("err = %v, want llama.cpp's error", err)
+	}
+	if !strings.Contains(s.RawLog, "run 1\n") || strings.Contains(s.RawLog, "run 2") ||
+		!strings.Contains(s.RawLog, "start-up line of run 3\nerror: GPU lost") || s.RunsAfterFirstOmitted != 1 {
+		t.Errorf("raw log (%d omitted):\n%s", s.RunsAfterFirstOmitted, s.RawLog)
 	}
 }

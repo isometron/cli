@@ -96,9 +96,11 @@ func ByID(id string) (Model, bool) {
 
 // BenchArgs returns the exact llama-bench arguments for one model at one depth
 // (spec section 6). Automatic memory fitting (--fit-target) is off by default
-// in llama-bench and must stay off, so it is never passed.
-func BenchArgs(modelPath string, depth int) []string {
-	return []string{
+// in llama-bench and must stay off, so it is never passed. threads is the cap
+// on llama.cpp's thread count (hw.CPULimit): 0 passes no -t, keeping
+// llama.cpp's default.
+func BenchArgs(modelPath string, depth, threads int) []string {
+	return withThreads([]string{
 		"-m", modelPath,
 		"-p", strconv.Itoa(PromptTokens),
 		"-n", strconv.Itoa(GenTokens),
@@ -110,16 +112,15 @@ func BenchArgs(modelPath string, depth int) []string {
 		"-ctv", "f16",
 		"-b", "2048",
 		"-ub", "512",
-		"-o", "json",
-		"-v",
-	}
+	}, threads, "-o", "json", "-v")
 }
 
 // SustainedArgs returns the llama-bench arguments for one run of the
 // sustained test (spec section 5): TG only, at depth 0, one repeat, with the
-// standard settings and without -v (its log isn't needed).
-func SustainedArgs(modelPath string) []string {
-	return []string{
+// standard settings and without -v (its log isn't needed). threads is as in
+// BenchArgs.
+func SustainedArgs(modelPath string, threads int) []string {
+	return withThreads([]string{
 		"-m", modelPath,
 		"-p", "0",
 		"-n", strconv.Itoa(GenTokens),
@@ -131,6 +132,13 @@ func SustainedArgs(modelPath string) []string {
 		"-ctv", "f16",
 		"-b", "2048",
 		"-ub", "512",
-		"-o", "json",
+	}, threads, "-o", "json")
+}
+
+// withThreads appends -t threads (when threads > 0) and then tail to args.
+func withThreads(args []string, threads int, tail ...string) []string {
+	if threads > 0 {
+		args = append(args, "-t", strconv.Itoa(threads))
 	}
+	return append(args, tail...)
 }

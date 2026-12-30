@@ -37,7 +37,7 @@ func TestByID(t *testing.T) {
 
 // Spec v0.2 section 4: 7 repeats (the first 2 are warm-up, discarded later).
 func TestBenchArgsSevenRepeats(t *testing.T) {
-	got := BenchArgs("/m.gguf", 8192)
+	got := BenchArgs("/m.gguf", 8192, 0)
 	want := []string{"-m", "/m.gguf", "-p", "512", "-n", "128", "-d", "8192", "-r", "7",
 		"-ngl", "999", "-fa", "on", "-ctk", "f16", "-ctv", "f16", "-b", "2048", "-ub", "512", "-o", "json", "-v"}
 	if !reflect.DeepEqual(got, want) {
@@ -45,9 +45,26 @@ func TestBenchArgsSevenRepeats(t *testing.T) {
 	}
 }
 
+// Spec v0.2 section 6: threads are llama.cpp's default unless the process may
+// use fewer CPUs than the machine has; then -t is that number.
+func TestThreadsPassedOnlyWhenCapped(t *testing.T) {
+	got := BenchArgs("/m.gguf", 0, 13)
+	want := []string{"-m", "/m.gguf", "-p", "512", "-n", "128", "-d", "0", "-r", "7",
+		"-ngl", "999", "-fa", "on", "-ctk", "f16", "-ctv", "f16", "-b", "2048", "-ub", "512", "-t", "13", "-o", "json", "-v"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("BenchArgs capped = %v\nwant              %v", got, want)
+	}
+	got = SustainedArgs("/q.gguf", 13)
+	want = []string{"-m", "/q.gguf", "-p", "0", "-n", "128", "-d", "0", "-r", "1",
+		"-ngl", "999", "-fa", "on", "-ctk", "f16", "-ctv", "f16", "-b", "2048", "-ub", "512", "-t", "13", "-o", "json"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("SustainedArgs capped = %v\nwant                  %v", got, want)
+	}
+}
+
 // Spec v0.2 section 6: the sustained test's command, without -v.
 func TestSustainedArgs(t *testing.T) {
-	got := SustainedArgs("/q.gguf")
+	got := SustainedArgs("/q.gguf", 0)
 	want := []string{"-m", "/q.gguf", "-p", "0", "-n", "128", "-d", "0", "-r", "1",
 		"-ngl", "999", "-fa", "on", "-ctk", "f16", "-ctv", "f16", "-b", "2048", "-ub", "512", "-o", "json"}
 	if !reflect.DeepEqual(got, want) {

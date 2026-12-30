@@ -128,6 +128,9 @@ type Options struct {
 	// Fits predicts whether a depth fits in memory, with the need and the
 	// usable memory in MiB. A depth predicted not to fit isn't attempted.
 	Fits func(depth int) (fits bool, needMiB, usableMiB int64)
+	// Threads caps llama.cpp's thread count (hw.CPULimit, spec v0.2 section
+	// 6); 0 keeps llama.cpp's default.
+	Threads int
 }
 
 // RunModel runs llama-bench once per spec depth, after a Cooldown pause.
@@ -167,7 +170,7 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		if opt.Sensors != nil {
 			before = opt.Sensors(ctx)
 		}
-		args := spec.BenchArgs(modelPath, depth)
+		args := spec.BenchArgs(modelPath, depth, opt.Threads)
 		fmt.Fprintf(&raw, "=== llama-bench %s\n", strings.Join(args, " "))
 
 		var stdout, stderr bytes.Buffer

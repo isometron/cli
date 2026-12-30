@@ -600,3 +600,18 @@ func TestWrongSampleCountIsError(t *testing.T) {
 		t.Errorf("7 samples: %v", err)
 	}
 }
+
+// Spec v0.2 section 6: when the process may use fewer CPUs than the machine
+// has, every depth's command carries -t with that number.
+func TestRunModelPassesThreadCap(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "calls")
+	dir, _ := filepath.Abs("testdata")
+	bin := fakeBench(t, fakeHelp+`echo "$@" >> "`+marker+`"; cat "`+dir+`/ok.json"`)
+	if _, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, Options{Threads: 13}); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(marker)
+	if n := strings.Count(string(calls), "-ub 512 -t 13 -o json"); n != 3 {
+		t.Errorf("-t 13 in %d of 3 commands:\n%s", n, calls)
+	}
+}

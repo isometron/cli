@@ -104,7 +104,11 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "Could not detect this machine: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "Machine: %s, %s %s\n\n", machine.Summary(), machine.OS, machine.OSVersion)
+	fmt.Fprintf(stdout, "Machine: %s, %s %s\n", machine.Summary(), machine.OS, machine.OSVersion)
+	if machine.CPULimit > 0 {
+		fmt.Fprintf(stdout, "Threads: %d (the CPUs this process may use; llama.cpp's default would use more)\n", machine.CPULimit)
+	}
+	fmt.Fprintln(stdout)
 
 	models, err := selectModels(o, machine, stdout)
 	if err != nil {
@@ -211,7 +215,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		cooling := func(depth int, pause time.Duration) {
 			fmt.Fprintln(stdout, coolingLine(m.ID, depth, pause))
 		}
-		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, bench.Options{Progress: progress, Cooling: cooling, Sensors: readSensors, Fits: fitsAt(m, usable)})
+		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, bench.Options{Progress: progress, Cooling: cooling, Sensors: readSensors, Fits: fitsAt(m, usable), Threads: machine.CPULimit})
 		if interrupted(m.ID) {
 			failed = true
 			break
@@ -308,7 +312,7 @@ func sustained(ctx context.Context, o runOptions, machine hw.Machine, build benc
 	started := time.Now()
 	fmt.Fprintf(stdout, "Sustained test: 10 minutes of writing with %s (started %s)\n", m.ID, started.Format("15:04"))
 	before := readSensors(ctx)
-	st, err := bench.Sustained(ctx, benchPath, path, bench.SustainedDuration)
+	st, err := bench.Sustained(ctx, benchPath, path, bench.SustainedDuration, machine.CPULimit)
 	if ctx.Err() != nil {
 		return "", "", false
 	}

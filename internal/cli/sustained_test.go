@@ -197,3 +197,42 @@ func TestRunWithoutSensorsRecordsNotAvailable(t *testing.T) {
 		}
 	}
 }
+
+// Spec v0.2 section 6: in a container whose CPU quota is smaller than the
+// host (RunPod A100: 13.6 CPUs of 128), every llama-bench call is capped with
+// -t, and the run says so; without a limit (the M4 Mac), no -t is passed.
+func TestThreadCapPassedToEveryCall(t *testing.T) {
+	noNetwork(t)
+	fakeModel(t)
+	old := detectMachine
+	t.Cleanup(func() { detectMachine = old })
+	for _, limit := range []int{13, 0} {
+		detectMachine = func() (hw.Machine, error) {
+			return hw.Machine{OSFamily: "darwin", OS: "macOS", OSVersion: "27.2.1", CPU: "Apple M4", AppleChip: "Apple M4", RAMBytes: 16 << 30, CPULimit: limit}, nil
+		}
+		bin, calls := workingBench(t)
+		var stdout, errb bytes.Buffer
+		code := Main([]string{"run", "--yes", "--models", "qwen3-4b", "--out", t.TempDir(), "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
+		all := stdout.String() + errb.String()
+		if code != 0 {
+			t.Fatalf("limit %d: exit %d:\n%s", limit, code, all)
+		}
+		lines := callLines(t, calls)
+		withT := 0
+		for _, l := range lines {
+			if strings.Contains(l, " -t 13 ") {
+				withT++
+			}
+			if limit == 0 && strings.Contains(l, " -t ") {
+				t.Errorf("no limit, but a call passed -t: %s", l)
+			}
+		}
+		note := "Threads: 13 (the CPUs this process may use; llama.cpp's default would use more)"
+		if limit == 13 && (withT != len(lines) || len(lines) != 4 || !strings.Contains(all, note)) {
+			t.Errorf("limit 13: -t 13 in %d of %d calls; note shown: %v\n%s", withT, len(lines), strings.Contains(all, note), all)
+		}
+		if limit == 0 && strings.Contains(all, "Threads:") {
+			t.Errorf("no limit, but a threads note:\n%s", all)
+		}
+	}
+}

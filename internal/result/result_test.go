@@ -236,7 +236,7 @@ func goldenFiles(t *testing.T) map[string]any {
 		Samples:       []bench.SustainedSample{{OffsetS: 4.1, TPS: 36.5}, {OffsetS: 545.0, TPS: 30.8}, {OffsetS: 602.4, TPS: 30.7}},
 		Observed:      &bench.Observed{Backend: "Metal"},
 		RawLog:        "=== llama-bench -m /Users/tester/q.gguf -p 0 -n 128 -d 0 -r 1\n",
-		SensorsBefore: power, SensorsAfter: power,
+		SensorsBefore: power, SensorsAfter: power, RunsAfterFirstOmitted: 2,
 	}, sc, measure)
 	files["sustained-no-sensors.json"] = NewSustained(pi, qwen4b(t), build, bench.SustainedResult{
 		DurationS: 600.1, SustainedTPS: 4.9, FirstMinuteTPS: 4.9, Samples: []bench.SustainedSample{{OffsetS: 30, TPS: 4.9}, {OffsetS: 600.1, TPS: 4.9}},
@@ -326,6 +326,16 @@ func TestSustainedFileMatchesSchema(t *testing.T) {
 	if n != 2 {
 		t.Errorf("checked %d sustained files, want 2", n)
 	}
+	// sustained_runs_after_first is required in a sustained file and not
+	// allowed in a model file.
+	b, _ := Marshal(goldenFiles(t)["sustained-ok.json"])
+	if errs := v.validate(bytes.Replace(b, []byte(`"sustained_runs_after_first": 2`), []byte(`"other": 2`), 1)); len(errs) == 0 {
+		t.Error("a sustained file without sustained_runs_after_first passed")
+	}
+	b, _ = Marshal(goldenFiles(t)["result-ok.json"])
+	if errs := v.validate(bytes.Replace(b, []byte(`"create_tensor": `), []byte(`"sustained_runs_after_first": 0, "create_tensor": `), 1)); len(errs) == 0 {
+		t.Error("a model file with sustained_runs_after_first passed")
+	}
 }
 
 func TestScrubUsernameOutsideHome(t *testing.T) {
@@ -411,7 +421,7 @@ func TestGenericNamesAreNotUsers(t *testing.T) {
 func TestWriteSustainedFile(t *testing.T) {
 	st := bench.SustainedResult{DurationS: 600, SustainedTPS: 30.7, FirstMinuteTPS: 36.5, DropPct: 15.9,
 		Samples:  []bench.SustainedSample{{OffsetS: 4.1, TPS: 36.5}, {OffsetS: 600.2, TPS: 30.7}},
-		Observed: &bench.Observed{Backend: "Metal"}, RawLog: "=== llama-bench -m /Users/dylan/q.gguf"}
+		Observed: &bench.Observed{Backend: "Metal"}, RawLog: "=== llama-bench -m /Users/dylan/q.gguf", RunsAfterFirstOmitted: 142}
 	r := NewSustained(m4, qwen4b(t), build, st, Scrubber{Homes: []string{"/Users/dylan"}}, measure)
 	path, err := WriteSustained(r, t.TempDir())
 	if err != nil {
@@ -421,7 +431,7 @@ func TestWriteSustainedFile(t *testing.T) {
 		t.Errorf("file = %s", filepath.Base(path))
 	}
 	b, _ := os.ReadFile(path)
-	for _, want := range []string{`"kind": "sustained"`, `"sustained_tps": 30.7`, `"offset_s": 600.2`, `"backend": "Metal"`, `"id": "qwen3-4b"`, `-m ~/q.gguf`} {
+	for _, want := range []string{`"kind": "sustained"`, `"sustained_tps": 30.7`, `"offset_s": 600.2`, `"backend": "Metal"`, `"id": "qwen3-4b"`, `-m ~/q.gguf`, `"sustained_runs_after_first": 142`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("sustained file lacks %s:\n%s", want, b)
 		}

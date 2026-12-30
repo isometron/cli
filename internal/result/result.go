@@ -349,6 +349,10 @@ func write(r any, measuredAt, suffix, outDir string) (string, error) {
 	return path, nil
 }
 
+// SustainedRunsOmitted is the log_omitted key, in sustained files only, that
+// counts the runs after the first whose output was left out of raw_log.
+const SustainedRunsOmitted = "sustained_runs_after_first"
+
 // File kinds: one model's run, or the sustained test (spec v0.2 section 5).
 const (
 	KindModel     = "model"
@@ -414,6 +418,8 @@ func NewSustained(machine hw.Machine, model spec.Model, build bench.Build, st be
 		},
 	}
 	kept, omitted := bench.TrimLog(st.RawLog)
+	// Only the first run's output is in the log (spec v0.2 section 8).
+	omitted[SustainedRunsOmitted] = st.RunsAfterFirstOmitted
 	r.RawLog, r.LogOmitted = sc.Scrub(kept), omitted
 	for _, x := range st.Samples {
 		r.Sustained.Samples = append(r.Sustained.Samples, SustainedSample{OffsetS: x.OffsetS, TPS: x.TPS})

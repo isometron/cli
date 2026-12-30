@@ -58,6 +58,7 @@
   "raw_log": "",
   "log_omitted": {
     "create_tensor": 0,
-    "llama_graph_n_input_tensors": 0
+    "llama_graph_n_input_tensors": 0,
+    "sustained_runs_after_first": 0
   }
 }

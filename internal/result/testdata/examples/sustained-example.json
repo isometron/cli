@@ -624,6 +624,7 @@
   "raw_log": "=== llama-bench -m ~/.cache/isometron/models/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf -p 0 -n 128 -d 0 -r 1 -ngl 999 -fa on -ctk f16 -ctv f16 -b 2048 -ub 512 -o json (run back to back for 10m0s)\n",
   "log_omitted": {
     "llama_graph_n_input_tensors": 0,
-    "create_tensor": 0
+    "create_tensor": 0,
+    "sustained_runs_after_first": 139
   }
 }

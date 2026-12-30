@@ -76,6 +76,7 @@
   "raw_log": "=== llama-bench -m ~/q.gguf -p 0 -n 128 -d 0 -r 1\n",
   "log_omitted": {
     "create_tensor": 0,
-    "llama_graph_n_input_tensors": 0
+    "llama_graph_n_input_tensors": 0,
+    "sustained_runs_after_first": 2
   }
 }

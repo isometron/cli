@@ -39,7 +39,11 @@ type SustainedResult struct {
 	// percent (negative when it got faster).
 	DropPct  float64
 	Observed *Observed // backend and settings from llama-bench's JSON
-	RawLog   string
+	// RawLog is the command and the first run's full output; later runs'
+	// output is left out (spec v0.2 section 8), except a run that failed.
+	RawLog string
+	// RunsAfterFirstOmitted counts the later runs whose output was left out.
+	RunsAfterFirstOmitted int
 	// SensorsBefore and SensorsAfter are read by the caller around the test.
 	SensorsBefore, SensorsAfter []sensors.Reading
 }
@@ -47,10 +51,12 @@ type SustainedResult struct {
 const minute = 60.0
 
 // Sustained runs the sustained test: llama-bench with spec.SustainedArgs,
-// back to back, until d has passed. It stops at the first failed run (with
-// llama.cpp's error) and when ctx ends (with ctx's error).
-func Sustained(ctx context.Context, benchPath, modelPath string, d time.Duration) (SustainedResult, error) {
-	args := spec.SustainedArgs(modelPath)
+// back to back, until d has passed. threads caps llama.cpp's threads as in
+// Options.Threads. It stops at the first failed run (with llama.cpp's error;
+// the result then holds only the raw log, which keeps that run's output) and
+// when ctx ends (with ctx's error).
+func Sustained(ctx context.Context, benchPath, modelPath string, d time.Duration, threads int) (SustainedResult, error) {
+	args := spec.SustainedArgs(modelPath, threads)
 	var raw strings.Builder
 	fmt.Fprintf(&raw, "=== llama-bench %s (run back to back for %s)\n", strings.Join(args, " "), d)
 	var s SustainedResult
@@ -63,20 +69,31 @@ func Sustained(ctx context.Context, benchPath, modelPath string, d time.Duration
 		cmd := exec.CommandContext(ctx, benchPath, args...)
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		runErr := cmd.Run()
-		raw.Write(stderr.Bytes())
 		if err := ctx.Err(); err != nil {
 			return SustainedResult{}, err
+		}
+		tps, obs, parseErr := 0.0, Observed{}, error(nil)
+		if runErr == nil {
+			tps, obs, parseErr = parseSustainedJSON(stdout.Bytes())
+		}
+		// The first run's output is kept in full; a later run's only when it
+		// failed, so errors stay visible. The others are counted.
+		if len(s.Samples) == 0 || runErr != nil || parseErr != nil {
+			raw.Write(stderr.Bytes())
+		} else {
+			s.RunsAfterFirstOmitted++
+		}
+		failed := func(err error) (SustainedResult, error) {
+			return SustainedResult{RawLog: raw.String(), RunsAfterFirstOmitted: s.RunsAfterFirstOmitted}, err
 		}
 		var exitErr *exec.ExitError
 		switch {
 		case runErr != nil && errors.As(runErr, &exitErr):
-			return SustainedResult{}, fmt.Errorf("sustained test: %s", failureReason(exitErr, stderr.String()))
+			return failed(fmt.Errorf("sustained test: %s", failureReason(exitErr, stderr.String())))
 		case runErr != nil:
-			return SustainedResult{}, fmt.Errorf("running llama-bench: %w", runErr)
-		}
-		tps, obs, err := parseSustainedJSON(stdout.Bytes())
-		if err != nil {
-			return SustainedResult{}, fmt.Errorf("sustained test: %w", err)
+			return failed(fmt.Errorf("running llama-bench: %w", runErr))
+		case parseErr != nil:
+			return failed(fmt.Errorf("sustained test: %w", parseErr))
 		}
 		if s.Observed == nil {
 			s.Observed = &obs
