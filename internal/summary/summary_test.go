@@ -66,9 +66,17 @@ func TestSustainedLine(t *testing.T) {
 	if got, want := SustainedLine(s), "Sustained writing speed: 30.7 t/s after 10 minutes (−16%)"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	s = bench.SustainedResult{DurationS: 601, SustainedTPS: 150.2, DropPct: -0.2}
-	if got, want := SustainedLine(s), "Sustained writing speed: 150 t/s after 10 minutes (+0%)"; got != want {
+	s = bench.SustainedResult{DurationS: 601, SustainedTPS: 158.1, DropPct: -2.6}
+	if got, want := SustainedLine(s), "Sustained writing speed: 158 t/s after 10 minutes (+3%)"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+	// A drop that rounds to 0% reads "no change", not "+0%" (the A100 went
+	// from 198.4 to 198.7 t/s over 10 minutes).
+	for _, drop := range []float64{0, -0.2, 0.4} {
+		s = bench.SustainedResult{DurationS: 601, SustainedTPS: 150.2, DropPct: drop}
+		if got, want := SustainedLine(s), "Sustained writing speed: 150 t/s after 10 minutes (no change)"; got != want {
+			t.Errorf("drop %v: got %q, want %q", drop, got, want)
+		}
 	}
 }
 

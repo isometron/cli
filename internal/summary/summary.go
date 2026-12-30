@@ -95,13 +95,19 @@ func formatTPS(v float64) string {
 }
 
 // SustainedLine is the summary's line for the sustained test, e.g.
-// "Sustained writing speed: 30.7 t/s after 10 minutes (−16%)".
+// "Sustained writing speed: 30.7 t/s after 10 minutes (−16%)", or "(no
+// change)" when the change rounds to 0%.
 func SustainedLine(s bench.SustainedResult) string {
 	change := -s.DropPct
-	sign := "+"
-	if math.Round(change) < 0 {
-		sign = "−"
+	var shown string
+	switch r := math.Round(change); {
+	case r == 0:
+		shown = "no change"
+	case r < 0:
+		shown = fmt.Sprintf("−%.0f%%", -r)
+	default:
+		shown = fmt.Sprintf("+%.0f%%", r)
 	}
-	return fmt.Sprintf("Sustained writing speed: %s t/s after %d minutes (%s%.0f%%)",
-		formatTPS(s.SustainedTPS), int(math.Round(s.DurationS/60)), sign, math.Abs(change))
+	return fmt.Sprintf("Sustained writing speed: %s t/s after %d minutes (%s)",
+		formatTPS(s.SustainedTPS), int(math.Round(s.DurationS/60)), shown)
 }
