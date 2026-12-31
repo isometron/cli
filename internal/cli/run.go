@@ -110,7 +110,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout)
 
-	models, err := selectModels(o, machine, stdout)
+	models, confirmed, err := selectModels(o, machine, stdout)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
@@ -216,7 +216,13 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		cooling := func(depth int, pause time.Duration) {
 			fmt.Fprintln(stdout, coolingLine(m.ID, depth, pause))
 		}
-		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, bench.Options{Progress: progress, Cooling: cooling, Sensors: readSensors, Fits: fitsAt(m, usable), Threads: machine.CPULimit})
+		// A model the user confirmed despite "likely won't fit" is attempted
+		// at every depth: a real out-of-memory is recorded as "did not fit".
+		fits := fitsAt(m, usable)
+		if confirmed[m.ID] {
+			fits = nil
+		}
+		results, observed, rawLog, err := bench.RunModel(ctx, benchPath, path, m.MaxContext, bench.Options{Progress: progress, Cooling: cooling, Sensors: readSensors, Fits: fits, Threads: machine.CPULimit})
 		if interrupted(m.ID) {
 			failed = true
 			break
@@ -592,7 +598,9 @@ func diskSpaceWarning(need, free int64, dir string) string {
 
 // selectModels resolves --models (or every model that fits, naming the ones
 // left out), asking before running a requested model that likely won't fit.
-func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Model, error) {
+// confirmed holds the IDs the user said to run anyway: those are attempted at
+// every depth, without the per-depth prediction.
+func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) (models []spec.Model, confirmed map[string]bool, err error) {
 	usable := fit.UsableMemory(machine)
 	if o.models == "" {
 		var fitting []spec.Model
@@ -607,7 +615,7 @@ func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Mo
 		if len(left) > 0 {
 			fmt.Fprintln(stdout, notRunningLine(left, usable))
 		}
-		return fitting, nil
+		return fitting, nil, nil
 	}
 
 	var chosen []spec.Model
@@ -619,7 +627,7 @@ func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Mo
 			for _, sm := range spec.Models() {
 				ids = append(ids, sm.ID)
 			}
-			return nil, fmt.Errorf("unknown model %q; valid IDs: %s", id, strings.Join(ids, ", "))
+			return nil, nil, fmt.Errorf("unknown model %q; valid IDs: %s", id, strings.Join(ids, ", "))
 		}
 		if fits, needMiB, _ := fit.DepthFits(m, 0, usable); !fits {
 			q := fmt.Sprintf("%s likely won't fit (needs ~%.1f GB, you have %.1f GB usable). Continue?",
@@ -631,10 +639,14 @@ func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Mo
 				fmt.Fprintf(stdout, "Skipping %s.\n", m.ID)
 				continue
 			}
+			if confirmed == nil {
+				confirmed = map[string]bool{}
+			}
+			confirmed[m.ID] = true
 		}
 		chosen = append(chosen, m)
 	}
-	return chosen, nil
+	return chosen, confirmed, nil
 }
 
 // notRunningLine names the standard models a default run leaves out because

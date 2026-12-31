@@ -526,7 +526,7 @@ func TestDefaultRunNamesModelsThatDontFit(t *testing.T) {
 	m4Machine(t)
 	machine, _ := detectMachine()
 	var out strings.Builder
-	models, err := selectModels(runOptions{}, machine, &out)
+	models, _, err := selectModels(runOptions{}, machine, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +548,7 @@ func TestDefaultRunNamesModelsThatDontFit(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	out.Reset()
-	if _, err := selectModels(runOptions{models: "qwen3-4b", yes: true}, machine, &out); err != nil || strings.Contains(out.String(), "Not running") {
+	if _, _, err := selectModels(runOptions{models: "qwen3-4b", yes: true}, machine, &out); err != nil || strings.Contains(out.String(), "Not running") {
 		t.Errorf("--models qwen3-4b: err %v, output %q", err, out.String())
 	}
 }

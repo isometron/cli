@@ -274,3 +274,32 @@ func TestSustainedProgressPrinted(t *testing.T) {
 		t.Errorf("want no progress line at the end and no carriage returns:\n%s", out)
 	}
 }
+
+// A "yes" to "likely won't fit. Continue?" means attempt it anyway: the
+// per-depth prediction isn't applied to a model the user confirmed, so a real
+// out-of-memory would be recorded as an attempted "did not fit". Here
+// gpt-oss-20b (needs ~13.8 GB with the margin) on a 16 GB Mac (12.9 GB usable).
+func TestConfirmedModelIsAttemptedAtEveryDepth(t *testing.T) {
+	noNetwork(t)
+	m4Machine(t)
+	fakeModel(t)
+	withProcesses(t, "", nil)
+	interactive(t, "y\n")
+	bin, calls := workingBench(t)
+	var stdout, errb bytes.Buffer
+	code := Main([]string{"run", "--no-sustained", "--models", "gpt-oss-20b", "--out", filepath.Join(t.TempDir(), "r"), "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
+	all := stdout.String() + errb.String()
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, all)
+	}
+	if !strings.Contains(all, "gpt-oss-20b likely won't fit") {
+		t.Errorf("no fit prompt:\n%s", all)
+	}
+	lines := callLines(t, calls)
+	if len(lines) != 3 || !strings.Contains(lines[0], " -d 0 ") || !strings.Contains(lines[1], " -d 8192 ") || !strings.Contains(lines[2], " -d 32768 ") {
+		t.Errorf("llama-bench calls, want all 3 depths:\n%s\noutput:\n%s", strings.Join(lines, "\n"), all)
+	}
+	if strings.Contains(all, "not attempted") {
+		t.Errorf("a confirmed model was still skipped by the prediction:\n%s", all)
+	}
+}
