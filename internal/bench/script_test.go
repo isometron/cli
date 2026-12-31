@@ -114,3 +114,85 @@ func TestUnpackFailsWhenMoveFails(t *testing.T) {
 		t.Fatalf("unpack reported success although the move failed:\n%s", out)
 	}
 }
+
+// The host record saves the container's CPU limit next to its memory limit:
+// cgroup v2's cpu.max, v1's cpu.cfs_quota_us / cpu.cfs_period_us where
+// present, and the process's cgroup from /proc/self/cgroup, with container
+// and pod IDs removed (a container's hostname is often its ID).
+func TestHostRecordHasCPUQuota(t *testing.T) {
+	const ctr = "4f1c2b9a8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a"
+	const pod = "0b5e9c2a-1d3f-4e6a-8b7c-9d0e1f2a3b4c"
+	write := func(t *testing.T, root string, files map[string]string) {
+		t.Helper()
+		for p, s := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, p), []byte(s), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Run("cgroup v2", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, map[string]string{
+			"sys/fs/cgroup/memory.max": "85899345920\n",
+			"sys/fs/cgroup/cpu.max":    "1360000 100000\n",
+			"proc/self/cgroup":         "0::/\n",
+		})
+		out, err := sourceScript(t, `cgroup_limits "$ROOT"`, "", "ROOT="+root)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, want := range []string{
+			"cgroup_memory_limit (/sys/fs/cgroup/memory.max): 85899345920\n",
+			"cgroup_cpu_limit (/sys/fs/cgroup/cpu.max): 1360000 100000\n",
+			"proc_self_cgroup: 0::/\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("host record lacks %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, root) || strings.Contains(out, "cfs_") {
+			t.Errorf("want real paths and no v1 lines:\n%s", out)
+		}
+	})
+	t.Run("cgroup v1, with IDs in the path", func(t *testing.T) {
+		root := t.TempDir()
+		path := "/kubepods/burstable/pod" + pod + "/" + ctr
+		write(t, root, map[string]string{
+			"sys/fs/cgroup/memory/memory.limit_in_bytes":  "85899345920\n",
+			"sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us":  "2720000\n",
+			"sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us": "100000\n",
+			"proc/self/cgroup":                            "12:memory:" + path + "\n4:cpu,cpuacct:" + path + "\n1:name=systemd:" + path + "\n",
+		})
+		out, err := sourceScript(t, `cgroup_limits "$ROOT"`, "", "ROOT="+root)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, want := range []string{
+			"cgroup_memory_limit (/sys/fs/cgroup/memory/memory.limit_in_bytes): 85899345920\n",
+			"cgroup_cpu_limit (/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us): 2720000\n",
+			"cgroup_cpu_limit (/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us): 100000\n",
+			"proc_self_cgroup: 4:cpu,cpuacct:/kubepods/burstable/pod(id removed)/(id removed)\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("host record lacks %q:\n%s", want, out)
+			}
+		}
+		for _, secret := range []string{ctr[:12], pod[:8], root} {
+			if strings.Contains(out, secret) {
+				t.Errorf("host record contains %q:\n%s", secret, out)
+			}
+		}
+		if strings.Contains(out, "memory:") || strings.Contains(out, "name=systemd") {
+			t.Errorf("want only the cpu controller's cgroup line:\n%s", out)
+		}
+	})
+	t.Run("nothing readable", func(t *testing.T) {
+		out, err := sourceScript(t, `set -e; cgroup_limits "$ROOT"; echo done`, "", "ROOT="+t.TempDir())
+		if err != nil || strings.TrimSpace(out) != "done" {
+			t.Errorf("want no lines and no failure, got %v:\n%s", err, out)
+		}
+	})
+}

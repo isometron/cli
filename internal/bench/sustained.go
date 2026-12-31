@@ -30,7 +30,7 @@ type SustainedSample struct {
 
 // SustainedResult is the outcome of the sustained test.
 type SustainedResult struct {
-	DurationS float64 // how long it actually ran
+	DurationS float64 // how long it actually ran (also set when it failed)
 	Samples   []SustainedSample
 	// SustainedTPS is the median of the runs that ended in the last minute;
 	// FirstMinuteTPS the median of those that ended in the first minute.
@@ -90,17 +90,19 @@ func Sustained(ctx context.Context, benchPath, modelPath string, d time.Duration
 		} else {
 			s.RunsAfterFirstOmitted++
 		}
+		// A failed test returns how long it ran (DurationS) and its raw log;
+		// the error is the reason, without a "sustained test" prefix.
 		failed := func(err error) (SustainedResult, error) {
-			return SustainedResult{RawLog: raw.String(), RunsAfterFirstOmitted: s.RunsAfterFirstOmitted}, err
+			return SustainedResult{DurationS: Now().Sub(start).Seconds(), RawLog: raw.String(), RunsAfterFirstOmitted: s.RunsAfterFirstOmitted}, err
 		}
 		var exitErr *exec.ExitError
 		switch {
 		case runErr != nil && errors.As(runErr, &exitErr):
-			return failed(fmt.Errorf("sustained test: %s", failureReason(exitErr, stderr.String())))
+			return failed(errors.New(failureReason(exitErr, stderr.String())))
 		case runErr != nil:
 			return failed(fmt.Errorf("running llama-bench: %w", runErr))
 		case parseErr != nil:
-			return failed(fmt.Errorf("sustained test: %w", parseErr))
+			return failed(parseErr)
 		}
 		if s.Observed == nil {
 			s.Observed = &obs

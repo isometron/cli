@@ -40,6 +40,34 @@ redact_host_record() {
 	}'
 }
 
+# cgroup_limits prints the container's memory and CPU limits, each with the
+# file it came from (cgroup v2 memory.max and cpu.max; v1 memory.limit_in_bytes
+# and cpu.cfs_quota_us / cpu.cfs_period_us), and the process's cgroup v2 and
+# v1 cpu lines from /proc/self/cgroup, with container and pod IDs removed (a
+# container's hostname is often its ID). $1 is a root folder for tests; empty
+# on a real host. Files that aren't there are left out.
+cgroup_limits() {
+	local root="${1:-}" f d
+	for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+		if [ -r "$root$f" ]; then echo "cgroup_memory_limit ($f): $(cat "$root$f")"; fi
+	done
+	f=/sys/fs/cgroup/cpu.max
+	if [ -r "$root$f" ]; then echo "cgroup_cpu_limit ($f): $(cat "$root$f")"; fi
+	for d in /sys/fs/cgroup/cpu /sys/fs/cgroup/cpu,cpuacct; do
+		if [ -r "$root$d/cpu.cfs_quota_us" ]; then
+			for f in "$d/cpu.cfs_quota_us" "$d/cpu.cfs_period_us"; do
+				if [ -r "$root$f" ]; then echo "cgroup_cpu_limit ($f): $(cat "$root$f")"; fi
+			done
+			break
+		fi
+	done
+	if [ -r "$root/proc/self/cgroup" ]; then
+		awk -F: '($1 == "0" && $2 == "") || ("," $2 ",") ~ /,cpu,/ { print "proc_self_cgroup: " $0 }' "$root/proc/self/cgroup" |
+			sed -E 's/[0-9a-fA-F]{8}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{12}/(id removed)/g; s/[0-9a-fA-F]{12,}/(id removed)/g'
+	fi
+	return 0
+}
+
 # unpack_llama extracts llama.cpp's release archive and its CUDA runtime into
 # a staging folder and moves the result to $LLAMA_DIR only when both
 # succeeded, so an interrupted unpack never leaves a half-installed llama-bench
@@ -225,9 +253,7 @@ log "Saving the host record to $HOST_RECORD"
 	echo "isometron: $ISOMETRON_VERSION  llama.cpp: $LLAMA_TAG"
 	echo "runpod_gpu_count: ${RUNPOD_GPU_COUNT:-}"
 	echo "nproc: $(nproc)"
-	for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
-		[ -r "$f" ] && echo "cgroup_memory_limit ($f): $(cat "$f")"
-	done
+	cgroup_limits
 	echo
 	echo "## free -b"
 	free -b
