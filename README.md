@@ -2,7 +2,7 @@
 
 Comparable, version-pinned benchmarks for local LLMs.
 
-> **Status: early.** v0.4.0 is the current release; expect rough edges. It implements [spec v0.2](https://github.com/isometron/methodology/blob/spec-v0.2-draft/spec-v0.2.md), a draft open for comment in [isometron/methodology#11](https://github.com/isometron/methodology/pull/11); it moves to the methodology's `main` branch when it's final. v0.3.1 and earlier implement [spec v0.1](https://github.com/isometron/methodology/blob/main/spec-v0.1.md).
+> **Status: early.** v0.4.0 is the current release; expect rough edges. It implements [spec v0.2](https://github.com/isometron/methodology/blob/main/spec-v0.2.md) (final, 30 December 2026). v0.3.1 and earlier implement [spec v0.1](https://github.com/isometron/methodology/blob/main/spec-v0.1.md).
 
 ## What it does
 

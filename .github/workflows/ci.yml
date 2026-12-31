@@ -30,15 +30,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # Spec v0.2 is a draft (isometron/methodology#11): compare with its
-      # branch until it is merged, then with main (CLI v0.4 Task 9).
       - name: Embedded models.json matches the methodology repo
         run: |
-          curl -sfL https://raw.githubusercontent.com/isometron/methodology/spec-v0.2-draft/spec/v0.2/models.json \
+          curl -sfL https://raw.githubusercontent.com/isometron/methodology/main/spec/v0.2/models.json \
             | diff - internal/spec/models.json
       - name: Result schema and examples match the methodology repo
         run: |
-          base=https://raw.githubusercontent.com/isometron/methodology/spec-v0.2-draft/spec/v0.2
+          base=https://raw.githubusercontent.com/isometron/methodology/main/spec/v0.2
           curl -sfL "$base/result.schema.json" | diff - internal/result/testdata/result.schema.json
           for f in result-example.json sustained-example.json; do
             curl -sfL "$base/examples/$f" | diff - "internal/result/testdata/examples/$f"
