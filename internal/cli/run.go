@@ -550,10 +550,11 @@ func checkForUpdate(o runOptions, stdout io.Writer) bool {
 }
 
 // benchmarkingLine starts a model, saying how long it may take. Measured with
-// llama.cpp v1.2.0: a whole model took ~4-5 min on an A100 and an RTX 5060 Ti,
-// and ~14-26 min on an M4 MacBook Air, where 32K alone took 20 min.
+// llama.cpp v1.2.0: a whole model took ~14-26 min on an M4 MacBook Air, where
+// 32K alone took 20 min; on fast GPUs 32K isn't the longest (an A100: depth 0
+// with the first load 1m14s, 32K 22s), so only laptops are named.
 func benchmarkingLine(modelID string) string {
-	return modelID + ": benchmarking at depths 0, 8K, 32K. 32K takes the longest: minutes on a fast GPU, 20 minutes or more on a laptop."
+	return modelID + ": benchmarking at depths 0, 8K, 32K. On laptops 32K takes the longest (20 minutes or more)."
 }
 
 // sustainedProgressLine is printed about once a minute during the sustained
@@ -653,8 +654,12 @@ func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) (models []
 }
 
 // notRunningLine names the standard models a default run leaves out because
-// their depth-0 need (with the margin) is more than the usable memory.
+// their depth-0 need (with the margin) is more than the usable memory, or
+// because the usable memory couldn't be detected (0).
 func notRunningLine(ids []string, usable int64) string {
+	if usable <= 0 {
+		return fmt.Sprintf("Not running %s: this machine's memory couldn't be detected. Choose models with --models.", procs.JoinNames(ids))
+	}
 	verb := "they need"
 	if len(ids) == 1 {
 		verb = "it needs"

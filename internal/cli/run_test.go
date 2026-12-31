@@ -149,10 +149,11 @@ func TestProgressLines(t *testing.T) {
 	}
 }
 
-// The time estimate matches v0.2's measured runs: a whole model took ~4-5 min
-// on an A100 and an RTX 5060 Ti, and 32K alone took 20 min on an M4 MacBook Air.
+// The time estimate matches v0.2's measured runs: 32K alone took 20 min on
+// an M4 MacBook Air, while on fast GPUs it isn't the longest (an A100's depth
+// 0, with the first load, took 1m14s and 32K 22s), so only laptops are named.
 func TestBenchmarkingLine(t *testing.T) {
-	want := "qwen3-4b: benchmarking at depths 0, 8K, 32K. 32K takes the longest: minutes on a fast GPU, 20 minutes or more on a laptop."
+	want := "qwen3-4b: benchmarking at depths 0, 8K, 32K. On laptops 32K takes the longest (20 minutes or more)."
 	if got := benchmarkingLine("qwen3-4b"); got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
@@ -540,6 +541,12 @@ func TestDefaultRunNamesModelsThatDontFit(t *testing.T) {
 	want := "Not running gpt-oss-20b, qwen3.8-27b, gemma4-26b-a4b and gpt-oss-120b: they need more memory than this machine has (12.9 GB usable).\n"
 	if out.String() != want {
 		t.Errorf("output = %q\nwant     %q", out.String(), want)
+	}
+
+	// Usable memory not detected (0): say so, not "0.0 GB usable".
+	got0 := notRunningLine([]string{"qwen3-4b", "gpt-oss-120b"}, 0)
+	if want := "Not running qwen3-4b and gpt-oss-120b: this machine's memory couldn't be detected. Choose models with --models."; got0 != want {
+		t.Errorf("usable 0: got %q, want %q", got0, want)
 	}
 
 	// One model left out reads in the singular; with --models, the line isn't printed.

@@ -264,7 +264,7 @@ func TestSustainedProgressPrinted(t *testing.T) {
 	for _, want := range []string{
 		"Sustained test: 1 of 3 minutes, 36.5 t/s in the last minute\n",
 		"Sustained test: 2 of 3 minutes, 36.5 t/s in the last minute\n",
-		"qwen3-4b: benchmarking at depths 0, 8K, 32K. 32K takes the longest: minutes on a fast GPU, 20 minutes or more on a laptop.",
+		"qwen3-4b: benchmarking at depths 0, 8K, 32K. On laptops 32K takes the longest (20 minutes or more).",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
