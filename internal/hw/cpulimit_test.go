@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"strings"
 	"testing"
 )
 
@@ -133,3 +134,216 @@ func TestParseCPUList(t *testing.T) {
 		}
 	}
 }
+
+// with is m plus the given path → contents pairs.
+func with(m map[string]string, kv ...string) map[string]string {
+	m = maps.Clone(m)
+	for i := 0; i+1 < len(kv); i += 2 {
+		m[kv[i]] = kv[i+1]
+	}
+	return m
+}
+
+// A container whose /sys/fs/cgroup/cpu.max says "max" but whose own cgroup
+// (named in /proc/self/cgroup) has a quota: the quota is found.
+func TestCPULimitFollowsCgroupPath(t *testing.T) {
+	host := topology(1, 64, 2, nil) // llama.cpp's default: 64
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  int
+	}{
+		{"quota on the container's cgroup", with(host,
+			"/proc/self/cgroup", "0::/kubepods/pod1/ctr\n",
+			"/sys/fs/cgroup/cpu.max", "max 100000\n",
+			"/sys/fs/cgroup/kubepods/pod1/ctr/cpu.max", "400000 100000\n"), 4},
+		{"no cpu.max at the root at all", with(host,
+			"/proc/self/cgroup", "0::/kubepods/pod1/ctr\n",
+			"/sys/fs/cgroup/kubepods/pod1/ctr/cpu.max", "400000 100000\n"), 4},
+		{"quota on a parent only", with(host,
+			"/proc/self/cgroup", "0::/kubepods/pod1/ctr\n",
+			"/sys/fs/cgroup/cpu.max", "max 100000\n",
+			"/sys/fs/cgroup/kubepods/pod1/ctr/cpu.max", "max 100000\n",
+			"/sys/fs/cgroup/kubepods/pod1/cpu.max", "600000 100000\n"), 6},
+		{"private namespace: path is /, root quota (RunPod)", with(host,
+			"/proc/self/cgroup", "0::/\n",
+			"/sys/fs/cgroup/cpu.max", "1360000 100000\n"), 13},
+		{"no limit anywhere along the path", with(host,
+			"/proc/self/cgroup", "0::/kubepods/pod1/ctr\n",
+			"/sys/fs/cgroup/cpu.max", "max 100000\n",
+			"/sys/fs/cgroup/kubepods/pod1/ctr/cpu.max", "max 100000\n"), 0},
+		{"quota on the path above llama.cpp's default", with(host,
+			"/proc/self/cgroup", "0::/kubepods/pod1/ctr\n",
+			"/sys/fs/cgroup/kubepods/pod1/ctr/cpu.max", "9000000 100000\n"), 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CPULimit("linux", files(c.files), 128); got != c.want {
+				t.Errorf("CPULimit = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// The cgroup v1 equivalent: the line whose controllers include cpu (in any
+// order), walked under /sys/fs/cgroup/cpu or /sys/fs/cgroup/cpu,cpuacct.
+func TestCPULimitFollowsCgroupPathV1(t *testing.T) {
+	host := topology(1, 64, 2, nil)
+	v1 := func(proc, dir, quota string) map[string]string {
+		return with(host,
+			"/proc/self/cgroup", proc,
+			"/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us", "-1\n",
+			"/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us", "100000\n",
+			dir+"/cpu.cfs_quota_us", quota,
+			dir+"/cpu.cfs_period_us", "100000\n")
+	}
+	const procs = "12:memory:/kubepods/pod1/ctr\n4:cpu,cpuacct:/kubepods/pod1/ctr\n1:name=systemd:/kubepods/pod1/ctr\n"
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  int
+	}{
+		{"cpu,cpuacct mount", v1(procs, "/sys/fs/cgroup/cpu,cpuacct/kubepods/pod1/ctr", "400000\n"), 4},
+		{"cpu mount", v1(procs, "/sys/fs/cgroup/cpu/kubepods/pod1/ctr", "400000\n"), 4},
+		{"controllers in the other order", v1("4:cpuacct,cpu:/kubepods/pod1/ctr\n",
+			"/sys/fs/cgroup/cpu,cpuacct/kubepods/pod1/ctr", "400000\n"), 4},
+		{"cpu on its own line", v1("3:cpu:/kubepods/pod1/ctr\n2:cpuacct:/elsewhere\n",
+			"/sys/fs/cgroup/cpu/kubepods/pod1/ctr", "400000\n"), 4},
+		{"a cpuset-only line is not cpu", v1("4:cpuset:/kubepods/pod1/ctr\n",
+			"/sys/fs/cgroup/cpu,cpuacct/kubepods/pod1/ctr", "400000\n"), 0},
+		{"-1 on the path: no limit", v1(procs, "/sys/fs/cgroup/cpu,cpuacct/kubepods/pod1/ctr", "-1\n"), 0},
+		{"private namespace: path is /, root quota 27.2", with(host,
+			"/proc/self/cgroup", "4:cpu,cpuacct:/\n",
+			"/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us", "2720000\n",
+			"/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us", "100000\n",
+			"/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "2720000\n",
+			"/sys/fs/cgroup/cpu/cpu.cfs_period_us", "100000\n"), 27},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CPULimit("linux", files(c.files), 128); got != c.want {
+				t.Errorf("CPULimit = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// A limit on a parent cgroup and a looser one on the child (or the other way
+// round): the smallest along the path wins.
+func TestCPULimitSmallestAlongPath(t *testing.T) {
+	host := topology(1, 64, 2, nil)
+	path := func(root, parent, child string) map[string]string {
+		return with(host,
+			"/proc/self/cgroup", "0::/kubepods/pod1/ctr\n",
+			"/sys/fs/cgroup/cpu.max", root,
+			"/sys/fs/cgroup/kubepods/pod1/cpu.max", parent,
+			"/sys/fs/cgroup/kubepods/pod1/ctr/cpu.max", child)
+	}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  int
+	}{
+		{"parent 2, child 8", path("max 100000\n", "200000 100000\n", "800000 100000\n"), 2},
+		{"parent 8, child 2", path("max 100000\n", "800000 100000\n", "200000 100000\n"), 2},
+		{"root 3, parent 8, child 5", path("300000 100000\n", "800000 100000\n", "500000 100000\n"), 3},
+		{"different periods: 2.5 beats 3", path("max 100000\n", "150000 50000\n", "500000 200000\n"), 2},
+		{"a garbled level is no limit there", path("max 100000\n", "garbage\n", "500000 100000\n"), 5},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CPULimit("linux", files(c.files), 128); got != c.want {
+				t.Errorf("CPULimit = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// The cgroup v1 equivalent of TestCPULimitSmallestAlongPath.
+func TestCPULimitSmallestAlongPathV1(t *testing.T) {
+	host := topology(1, 64, 2, nil)
+	const m = "/sys/fs/cgroup/cpu,cpuacct"
+	path := func(parent, child string) map[string]string {
+		return with(host,
+			"/proc/self/cgroup", "4:cpu,cpuacct:/kubepods/pod1/ctr\n",
+			m+"/cpu.cfs_quota_us", "-1\n", m+"/cpu.cfs_period_us", "100000\n",
+			m+"/kubepods/pod1/cpu.cfs_quota_us", parent, m+"/kubepods/pod1/cpu.cfs_period_us", "100000\n",
+			m+"/kubepods/pod1/ctr/cpu.cfs_quota_us", child, m+"/kubepods/pod1/ctr/cpu.cfs_period_us", "100000\n")
+	}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  int
+	}{
+		{"parent 2, child 8", path("200000\n", "800000\n"), 2},
+		{"parent 8, child 2", path("800000\n", "200000\n"), 2},
+		{"parent -1, child 6", path("-1\n", "600000\n"), 6},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CPULimit("linux", files(c.files), 128); got != c.want {
+				t.Errorf("CPULimit = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// An unreadable, empty or garbled /proc/self/cgroup falls back to today's
+// fixed paths (/sys/fs/cgroup/cpu.max, then /sys/fs/cgroup/cpu/...), with no
+// crash and no read outside /sys/fs/cgroup.
+func TestCPULimitBadProcCgroup(t *testing.T) {
+	host := topology(1, 64, 2, nil)
+	fixed := map[string]map[string]string{
+		"v2 root quota": with(host, "/sys/fs/cgroup/cpu.max", "1360000 100000\n"),
+		"v2 root max":   with(host, "/sys/fs/cgroup/cpu.max", "max 100000\n"),
+		"v1 root quota": with(host,
+			"/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "1360000\n",
+			"/sys/fs/cgroup/cpu/cpu.cfs_period_us", "100000\n"),
+		"nothing": host,
+	}
+	procs := map[string]*string{
+		"missing":           nil,
+		"empty":             ptr(""),
+		"garbage":           ptr("hello world\n\x00\xff"),
+		"no path":           ptr("0::\n"),
+		"relative path":     ptr("0::kubepods\n"),
+		"escapes the mount": ptr("0::/../../etc\n4:cpu,cpuacct:/../../etc\n"),
+		"too few fields":    ptr("0:/x\n4:cpu\n"),
+		"only colons":       ptr("::::\n"),
+	}
+	// Decoys: quotas that a walk following a bad path would find.
+	decoys := []string{
+		"/sys/fs/cgroup/etc/cpu.max", "100000 100000\n",
+		"/sys/fs/cgroup/kubepods/cpu.max", "100000 100000\n",
+		"/sys/fs/cgroup/x/cpu.max", "100000 100000\n",
+		"/sys/fs/cgroup/cpu/etc/cpu.cfs_quota_us", "100000\n",
+		"/sys/fs/cgroup/cpu/etc/cpu.cfs_period_us", "100000\n",
+	}
+	for fname, fs := range fixed {
+		fs = with(fs, decoys...)
+		want := CPULimit("linux", files(fs), 128) // today's result
+		for pname, proc := range procs {
+			t.Run(fname+"/"+pname, func(t *testing.T) {
+				m := fs
+				if proc != nil {
+					m = with(fs, "/proc/self/cgroup", *proc)
+				}
+				read := files(m)
+				var outside []string
+				spy := func(p string) ([]byte, error) {
+					if p != "/proc/self/cgroup" && !strings.HasPrefix(p, "/sys/") {
+						outside = append(outside, p)
+					}
+					if strings.Contains(p, "..") {
+						outside = append(outside, p)
+					}
+					return read(p)
+				}
+				if got := CPULimit("linux", spy, 128); got != want {
+					t.Errorf("CPULimit = %d, want today's %d", got, want)
+				}
+				if len(outside) > 0 {
+					t.Errorf("read outside /sys: %q", outside)
+				}
+			})
+		}
+	}
+}
+
+func ptr(s string) *string { return &s }
