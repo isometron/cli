@@ -1,7 +1,9 @@
 package hw
 
 import (
+	"fmt"
 	"io/fs"
+	"maps"
 	"testing"
 )
 
@@ -62,6 +64,62 @@ func TestCPULimit(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := CPULimit(c.goos, files(c.files), c.affinity); got != c.want {
+				t.Errorf("CPULimit = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// topology is a host's sysfs with sockets × cores physical cores and
+// threadsPerCore hyperthreads each, numbered like Linux on x86 (the second
+// thread of every core after all the first ones), plus the given extra files.
+func topology(sockets, cores, threadsPerCore int, extra map[string]string) map[string]string {
+	m := map[string]string{}
+	cpu := 0
+	for th := 0; th < threadsPerCore; th++ {
+		for s := 0; s < sockets; s++ {
+			for c := 0; c < cores; c++ {
+				dir := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/topology/", cpu)
+				m[dir+"physical_package_id"] = fmt.Sprintf("%d\n", s)
+				m[dir+"core_id"] = fmt.Sprintf("%d\n", c)
+				cpu++
+			}
+		}
+	}
+	m["/sys/devices/system/cpu/online"] = fmt.Sprintf("0-%d\n", cpu-1)
+	maps.Copy(m, extra)
+	return m
+}
+
+// Spec v0.2 section 6: the cap is on llama.cpp's default, which on Linux is
+// the physical cores (distinct package/core pairs among the online CPUs), so
+// -t is passed only when the limit is below that: a cap never raises threads.
+func TestCPULimitCapsLlamaCppDefault(t *testing.T) {
+	quota := func(q string) map[string]string { return map[string]string{"/sys/fs/cgroup/cpu.max": q + " 100000\n"} }
+	for _, c := range []struct {
+		name     string
+		files    map[string]string
+		affinity int
+		want     int
+	}{
+		{"6 cores / 12 threads, quota 8: above the default of 6", topology(1, 6, 2, quota("800000")), 12, 0},
+		{"6 cores / 12 threads, quota 4", topology(1, 6, 2, quota("400000")), 12, 4},
+		{"6 cores / 12 threads, quota 6: equal to the default", topology(1, 6, 2, quota("600000")), 12, 0},
+		{"64 cores / 128 threads, quota 13.6", topology(1, 64, 2, quota("1360000")), 128, 13},
+		{"2 x 64 cores / 256 threads, quota 27.2", topology(2, 64, 2, quota("2720000")), 256, 27},
+		{"6 cores / 12 threads, affinity 8: above the default", topology(1, 6, 2, nil), 8, 0},
+		{"6 cores / 12 threads, affinity 4", topology(1, 6, 2, nil), 4, 4},
+		{"no hyperthreads, quota 4 of 8", topology(1, 8, 1, quota("400000")), 8, 4},
+		{"topology unreadable: logical count, quota 8 of 12", map[string]string{
+			"/sys/fs/cgroup/cpu.max": "800000 100000\n", "/sys/devices/system/cpu/online": "0-11\n"}, 12, 8},
+		{"topology partly unreadable: logical count", func() map[string]string {
+			m := topology(1, 6, 2, quota("800000"))
+			delete(m, "/sys/devices/system/cpu/cpu7/topology/core_id")
+			return m
+		}(), 12, 8},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CPULimit("linux", files(c.files), c.affinity); got != c.want {
 				t.Errorf("CPULimit = %d, want %d", got, c.want)
 			}
 		})

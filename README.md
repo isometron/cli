@@ -55,7 +55,7 @@ Before it starts, it checks for other model servers (llama-server, Ollama, LM St
 - **A 60-second pause before each depth** of each model, so every measurement starts from the same rested state (a fanless laptop runs noticeably slower straight after load).
 - **A 10-minute sustained test** first, with qwen3-4b: it reports the speed in the last minute and how much it dropped from the first minute, and prints a progress line about once a minute. Skip it with `--no-sustained`.
 - **"did not fit (predicted)":** a depth whose published memory need (plus 10%) is more than your machine's usable memory isn't attempted; the result records both figures. Before, a Raspberry Pi spent about two hours at 32K before the system stopped the run.
-- **Threads are capped** at the CPUs the process may use, in a container whose CPU quota is smaller than the host (common on rented GPUs); the run prints a `Threads:` line when it does. Other machines keep llama.cpp's default.
+- **Threads are capped** at the CPUs the process may use, when that is fewer than llama.cpp's default (the host's physical cores), as in a container with a small CPU quota (common on rented GPUs); the run prints a `Threads:` line when it does. Other machines keep llama.cpp's default.
 - A measurement that **slowed during measurement** (the machine slowed as it heated) is noted under the summary; it's still compared.
 
 **How long it takes**, measured with llama.cpp v1.2.0: each model took about 4–5 minutes on an A100 and on an RTX 5060 Ti, including its three 60-second pauses. On an M4 MacBook Air (fanless), qwen3-4b took about 26 minutes, 20 of them at 32K, and qwen3.5-9b about 14 minutes. Add 11 minutes for the sustained test and its pause.
