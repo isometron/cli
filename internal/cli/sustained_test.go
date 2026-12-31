@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/isometron/cli/internal/bench"
 	"github.com/isometron/cli/internal/hw"
 	"github.com/isometron/cli/internal/spec"
 )
@@ -234,5 +236,41 @@ func TestThreadCapPassedToEveryCall(t *testing.T) {
 		if limit == 0 && strings.Contains(all, "Threads:") {
 			t.Errorf("no limit, but a threads note:\n%s", all)
 		}
+	}
+}
+
+// The run prints a progress line about once a minute during the sustained
+// test (here a 3-minute test whose runs end every 30 s), and says how long
+// 32K may take when a model starts.
+func TestSustainedProgressPrinted(t *testing.T) {
+	noNetwork(t)
+	m4Machine(t)
+	fakeModel(t)
+	bin, _ := workingBench(t)
+	oldD, oldNow := bench.SustainedDuration, bench.Now
+	t.Cleanup(func() { bench.SustainedDuration, bench.Now = oldD, oldNow })
+	bench.SustainedDuration = 3 * time.Minute
+	base, calls := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC), 0
+	bench.Now = func() time.Time {
+		at := base.Add(time.Duration(calls) * 30 * time.Second)
+		calls++
+		return at
+	}
+	var stdout, errb bytes.Buffer
+	if code := Main([]string{"run", "--yes", "--models", "qwen3-4b", "--out", t.TempDir(), "--no-update-check", "--llama-bench", bin}, &stdout, &errb); code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, stdout.String(), errb.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"Sustained test: 1 of 3 minutes, 36.5 t/s in the last minute\n",
+		"Sustained test: 2 of 3 minutes, 36.5 t/s in the last minute\n",
+		"qwen3-4b: benchmarking at depths 0, 8K, 32K. 32K takes the longest: minutes on a fast GPU, 20 minutes or more on a laptop.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "3 of 3 minutes") || strings.Contains(out, "\r") {
+		t.Errorf("want no progress line at the end and no carriage returns:\n%s", out)
 	}
 }

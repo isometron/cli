@@ -70,7 +70,7 @@ func TestSustainedMediansAndDrop(t *testing.T) {
 	bin, calls := sustainedBench(t, tps)
 	fakeClock(t, 10*time.Second)
 
-	s, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute, 0)
+	s, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestSustainedMediansAndDrop(t *testing.T) {
 // context's error and no result.
 func TestSustainedStopsOnFailureAndInterrupt(t *testing.T) {
 	bin := fakeBench(t, fakeHelp+`echo "error: failed to load model" >&2; exit 3`)
-	if _, err := Sustained(context.Background(), bin, "/q.gguf", time.Minute, 0); err == nil || !strings.Contains(err.Error(), "failed to load model") {
+	if _, err := Sustained(context.Background(), bin, "/q.gguf", time.Minute, 0, nil); err == nil || !strings.Contains(err.Error(), "failed to load model") {
 		t.Errorf("err = %v, want llama.cpp's error line", err)
 	}
 
@@ -113,7 +113,7 @@ func TestSustainedStopsOnFailureAndInterrupt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(200*time.Millisecond, cancel)
 	start := time.Now()
-	_, err := Sustained(ctx, slow, "/q.gguf", 10*time.Minute, 0)
+	_, err := Sustained(ctx, slow, "/q.gguf", 10*time.Minute, 0, nil)
 	if !errors.Is(err, context.Canceled) || time.Since(start) > 3*time.Second {
 		t.Errorf("err = %v after %s, want context.Canceled promptly", err, time.Since(start))
 	}
@@ -125,7 +125,7 @@ func TestSustainedStopsOnFailureAndInterrupt(t *testing.T) {
 func TestSustainedKeepsOnlyTheFirstRunsLog(t *testing.T) {
 	bin, _ := sustainedBench(t, []float64{36.5, 36.4, 36.3, 36.2, 36.1})
 	fakeClock(t, 2*time.Minute+30*time.Second)
-	s, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute, 13)
+	s, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute, 13, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,12 +150,44 @@ if [ "$n" -ge 3 ]; then echo "error: GPU lost" >&2; exit 1; fi
 echo '[{"n_prompt":0,"n_gen":128,"backends":"CUDA","n_batch":2048,"n_ubatch":512,"n_threads":13,"type_k":"f16","type_v":"f16","split_mode":"layer","samples_ts":[200]}]'
 `)
 	fakeClock(t, 10*time.Second)
-	s, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute, 0)
+	s, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute, 0, nil)
 	if err == nil || !strings.Contains(err.Error(), "GPU lost") {
 		t.Fatalf("err = %v, want llama.cpp's error", err)
 	}
 	if !strings.Contains(s.RawLog, "run 1\n") || strings.Contains(s.RawLog, "run 2") ||
 		!strings.Contains(s.RawLog, "start-up line of run 3\nerror: GPU lost") || s.RunsAfterFirstOmitted != 1 {
 		t.Errorf("raw log (%d omitted):\n%s", s.RunsAfterFirstOmitted, s.RawLog)
+	}
+}
+
+// About once a minute the test reports its progress: the whole minutes
+// passed and the median speed of the runs that ended in the last minute.
+// Nothing is reported at the end (the summary line says it).
+func TestSustainedProgressEveryMinute(t *testing.T) {
+	var tps []float64
+	for i := 1; i <= 60; i++ {
+		tps = append(tps, 40-float64((i-1)/6)) // 40 t/s in minute 1, 31 in minute 10
+	}
+	bin, _ := sustainedBench(t, tps)
+	fakeClock(t, 10*time.Second)
+	var got []string
+	progress := func(minutes int, tps float64) { got = append(got, fmt.Sprintf("%d:%g", minutes, tps)) }
+	if _, err := Sustained(context.Background(), bin, "/q.gguf", 10*time.Minute, 0, progress); err != nil {
+		t.Fatal(err)
+	}
+	want := "1:40,2:39,3:38,4:37,5:36,6:35,7:34,8:33,9:32"
+	if strings.Join(got, ",") != want {
+		t.Errorf("progress = %s, want %s", strings.Join(got, ","), want)
+	}
+
+	// A run longer than a minute reports once, at the latest whole minute.
+	bin, _ = sustainedBench(t, []float64{30, 29, 28})
+	fakeClock(t, 150*time.Second)
+	got = nil
+	if _, err := Sustained(context.Background(), bin, "/q.gguf", 5*time.Minute, 0, progress); err != nil {
+		t.Fatal(err)
+	}
+	if want := "2:30"; strings.Join(got, ",") != want {
+		t.Errorf("progress with 2.5-minute runs = %s, want %s", strings.Join(got, ","), want)
 	}
 }

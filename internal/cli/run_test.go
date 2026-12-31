@@ -149,6 +149,24 @@ func TestProgressLines(t *testing.T) {
 	}
 }
 
+// The time estimate matches v0.2's measured runs: a whole model took ~4-5 min
+// on an A100 and an RTX 5060 Ti, and 32K alone took 20 min on an M4 MacBook Air.
+func TestBenchmarkingLine(t *testing.T) {
+	want := "qwen3-4b: benchmarking at depths 0, 8K, 32K. 32K takes the longest: minutes on a fast GPU, 20 minutes or more on a laptop."
+	if got := benchmarkingLine("qwen3-4b"); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// About once a minute during the 10-minute sustained test: a plain line (no
+// carriage return), fine in scripts too.
+func TestSustainedProgressLine(t *testing.T) {
+	want := "Sustained test: 3 of 10 minutes, 31.6 t/s in the last minute"
+	if got := sustainedProgressLine(3, 10*time.Minute, 31.62); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestCoolingLine(t *testing.T) {
 	if got, want := coolingLine("qwen3-4b", 8192, 60*time.Second), "qwen3-4b: cooling down (60 s) before depth 8K"; got != want {
 		t.Errorf("got %q, want %q", got, want)

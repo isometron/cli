@@ -202,7 +202,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 
-		fmt.Fprintf(stdout, "%s: benchmarking at depths 0, 8K, 32K. 32K takes the longest (up to an hour for larger models).\n", m.ID)
+		fmt.Fprintln(stdout, benchmarkingLine(m.ID))
 		started := time.Now()
 		var depthStarted time.Time
 		progress := func(depth int, done *bench.DepthResult) {
@@ -312,7 +312,10 @@ func sustained(ctx context.Context, o runOptions, machine hw.Machine, build benc
 	started := time.Now()
 	fmt.Fprintf(stdout, "Sustained test: 10 minutes of writing with %s (started %s)\n", m.ID, started.Format("15:04"))
 	before := readSensors(ctx)
-	st, err := bench.Sustained(ctx, benchPath, path, bench.SustainedDuration, machine.CPULimit)
+	progress := func(minutes int, tps float64) {
+		fmt.Fprintln(stdout, sustainedProgressLine(minutes, bench.SustainedDuration, tps))
+	}
+	st, err := bench.Sustained(ctx, benchPath, path, bench.SustainedDuration, machine.CPULimit, progress)
 	if ctx.Err() != nil {
 		return "", "", false
 	}
@@ -510,6 +513,19 @@ func checkForUpdate(o runOptions, stdout io.Writer) bool {
 		return true
 	}
 	return false
+}
+
+// benchmarkingLine starts a model, saying how long it may take. Measured with
+// llama.cpp v1.2.0: a whole model took ~4-5 min on an A100 and an RTX 5060 Ti,
+// and ~14-26 min on an M4 MacBook Air, where 32K alone took 20 min.
+func benchmarkingLine(modelID string) string {
+	return modelID + ": benchmarking at depths 0, 8K, 32K. 32K takes the longest: minutes on a fast GPU, 20 minutes or more on a laptop."
+}
+
+// sustainedProgressLine is printed about once a minute during the sustained
+// test: a plain line, so it reads the same in a terminal and in a log.
+func sustainedProgressLine(minutes int, total time.Duration, tps float64) string {
+	return fmt.Sprintf("Sustained test: %d of %d minutes, %.1f t/s in the last minute", minutes, int(total.Minutes()), tps)
 }
 
 // coolingLine announces the pause before a depth (spec v0.2 section 4).

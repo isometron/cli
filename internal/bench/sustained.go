@@ -50,17 +50,24 @@ type SustainedResult struct {
 
 const minute = 60.0
 
+// SustainedProgress is told, about once a minute, how many whole minutes of
+// the sustained test have passed and the median TG speed of the runs that
+// ended in the last minute.
+type SustainedProgress func(minutes int, tps float64)
+
 // Sustained runs the sustained test: llama-bench with spec.SustainedArgs,
 // back to back, until d has passed. threads caps llama.cpp's threads as in
-// Options.Threads. It stops at the first failed run (with llama.cpp's error;
+// Options.Threads. progress (may be nil) is called after the first run to end
+// in each new minute, except the last run. It stops at the first failed run (with llama.cpp's error;
 // the result then holds only the raw log, which keeps that run's output) and
 // when ctx ends (with ctx's error).
-func Sustained(ctx context.Context, benchPath, modelPath string, d time.Duration, threads int) (SustainedResult, error) {
+func Sustained(ctx context.Context, benchPath, modelPath string, d time.Duration, threads int, progress SustainedProgress) (SustainedResult, error) {
 	args := spec.SustainedArgs(modelPath, threads)
 	var raw strings.Builder
 	fmt.Fprintf(&raw, "=== llama-bench %s (run back to back for %s)\n", strings.Join(args, " "), d)
 	var s SustainedResult
 	start := Now()
+	reported := 0 // whole minutes already reported
 	for {
 		if err := ctx.Err(); err != nil {
 			return SustainedResult{}, err
@@ -104,16 +111,18 @@ func Sustained(ctx context.Context, benchPath, modelPath string, d time.Duration
 			s.DurationS = elapsed.Seconds()
 			break
 		}
+		if minutes := int(elapsed / time.Minute); progress != nil && minutes > reported {
+			reported = minutes
+			progress(minutes, Median(lastMinute(s.Samples, elapsed.Seconds())))
+		}
 	}
-	var first, last []float64
+	var first []float64
 	for _, x := range s.Samples {
 		if x.OffsetS <= minute {
 			first = append(first, x.TPS)
 		}
-		if x.OffsetS > s.DurationS-minute {
-			last = append(last, x.TPS)
-		}
 	}
+	last := lastMinute(s.Samples, s.DurationS)
 	if len(first) == 0 { // a first run longer than a minute
 		first = []float64{s.Samples[0].TPS}
 	}
@@ -123,6 +132,18 @@ func Sustained(ctx context.Context, benchPath, modelPath string, d time.Duration
 	}
 	s.RawLog = raw.String()
 	return s, nil
+}
+
+// lastMinute returns the speeds of the runs that ended in the minute before
+// the offset at (in seconds).
+func lastMinute(samples []SustainedSample, at float64) []float64 {
+	var tps []float64
+	for _, x := range samples {
+		if x.OffsetS > at-minute {
+			tps = append(tps, x.TPS)
+		}
+	}
+	return tps
 }
 
 // parseSustainedJSON reads the TG speed of one sustained-test run (one repeat).
