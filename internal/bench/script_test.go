@@ -133,6 +133,25 @@ func TestHostRecordHasCPUQuota(t *testing.T) {
 			}
 		}
 	}
+	// LXC, LXD and systemd-nspawn name the container's cgroup after it, and
+	// that name is usually the hostname: it must not be saved (review, v0.4.1).
+	t.Run("hostname in the cgroup path", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, map[string]string{
+			"sys/fs/cgroup/cpu.max": "max 100000\n",
+			"proc/self/cgroup":      "0::/lxc.payload.gpubox7/init.scope\n",
+		})
+		out, err := sourceScript(t, `cgroup_limits "$ROOT" gpubox7.lab.example`, "", "ROOT="+root)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if strings.Contains(out, "gpubox7") {
+			t.Errorf("the hostname was saved:\n%s", out)
+		}
+		if !strings.Contains(out, "proc_self_cgroup: 0::/lxc.payload.(host removed)/init.scope") {
+			t.Errorf("the cgroup line was lost:\n%s", out)
+		}
+	})
 	t.Run("cgroup v2", func(t *testing.T) {
 		root := t.TempDir()
 		write(t, root, map[string]string{
