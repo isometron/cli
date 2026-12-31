@@ -590,16 +590,22 @@ func diskSpaceWarning(need, free int64, dir string) string {
 	)
 }
 
-// selectModels resolves --models (or every model that fits), asking before
-// running a requested model that likely won't fit.
+// selectModels resolves --models (or every model that fits, naming the ones
+// left out), asking before running a requested model that likely won't fit.
 func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Model, error) {
 	usable := fit.UsableMemory(machine)
 	if o.models == "" {
 		var fitting []spec.Model
+		var left []string
 		for _, m := range spec.Models() {
 			if fit.Fits(m, usable) {
 				fitting = append(fitting, m)
+			} else {
+				left = append(left, m.ID)
 			}
+		}
+		if len(left) > 0 {
+			fmt.Fprintln(stdout, notRunningLine(left, usable))
 		}
 		return fitting, nil
 	}
@@ -629,6 +635,16 @@ func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) ([]spec.Mo
 		chosen = append(chosen, m)
 	}
 	return chosen, nil
+}
+
+// notRunningLine names the standard models a default run leaves out because
+// their depth-0 need (with the margin) is more than the usable memory.
+func notRunningLine(ids []string, usable int64) string {
+	verb := "they need"
+	if len(ids) == 1 {
+		verb = "it needs"
+	}
+	return fmt.Sprintf("Not running %s: %s more memory than this machine has (%.1f GB usable).", procs.JoinNames(ids), verb, float64(usable)/1e9)
 }
 
 // prepareModel is prepare, a variable so tests can supply a model file.

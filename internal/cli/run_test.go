@@ -518,3 +518,37 @@ echo "load_tensors: offloaded 37/37 layers to GPU" >&2; echo "llama_context: fla
 		t.Errorf("output lacks %q:\n%s", want, stdout.String())
 	}
 }
+
+// Models left out of the default run because they need more memory are
+// named before benchmarking (the 16 GB Mac: 12 GiB usable). Not with
+// --models, which asks about each requested model that doesn't fit.
+func TestDefaultRunNamesModelsThatDontFit(t *testing.T) {
+	m4Machine(t)
+	machine, _ := detectMachine()
+	var out strings.Builder
+	models, err := selectModels(runOptions{}, machine, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, m := range models {
+		ids = append(ids, m.ID)
+	}
+	if !slices.Equal(ids, []string{"qwen3-4b", "qwen3.5-9b"}) {
+		t.Errorf("models = %v", ids)
+	}
+	want := "Not running gpt-oss-20b, qwen3.8-27b, gemma4-26b-a4b and gpt-oss-120b: they need more memory than this machine has (12.9 GB usable).\n"
+	if out.String() != want {
+		t.Errorf("output = %q\nwant     %q", out.String(), want)
+	}
+
+	// One model left out reads in the singular; with --models, the line isn't printed.
+	got := notRunningLine([]string{"gpt-oss-120b"}, 16<<30)
+	if want := "Not running gpt-oss-120b: it needs more memory than this machine has (17.2 GB usable)."; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	out.Reset()
+	if _, err := selectModels(runOptions{models: "qwen3-4b", yes: true}, machine, &out); err != nil || strings.Contains(out.String(), "Not running") {
+		t.Errorf("--models qwen3-4b: err %v, output %q", err, out.String())
+	}
+}
