@@ -133,9 +133,12 @@ func parseSustainedJSON(stdout []byte) (float64, Observed, error) {
 	}
 	for _, e := range entries {
 		if e.NPrompt == 0 && e.NGen == spec.GenTokens && len(e.SamplesTS) > 0 {
+			// The sustained test runs without -v, so the log can't say how
+			// many layers were offloaded or whether flash attention was on.
 			return e.SamplesTS[len(e.SamplesTS)-1], Observed{
 				Backend: normalizeBackend(e.Backends), TypeK: e.TypeK, TypeV: e.TypeV,
 				Batch: e.NBatch, UBatch: e.NUBatch, Threads: e.NThreads, SplitMode: e.SplitMode,
+				LayersUnknown: true, FlashAttentionUnknown: true,
 			}, nil
 		}
 	}

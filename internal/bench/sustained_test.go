@@ -87,7 +87,12 @@ func TestSustainedMediansAndDrop(t *testing.T) {
 		t.Errorf("drop = %v%%, want %v%%", s.DropPct, want)
 	}
 	if s.DurationS != 600 || s.Observed == nil || s.Observed.Backend != "Metal" {
-		t.Errorf("duration %v, observed %+v", s.DurationS, s.Observed)
+		t.Fatalf("duration %v, observed %+v", s.DurationS, s.Observed)
+	}
+	// The sustained test runs without -v, so its log doesn't say how many
+	// layers were offloaded or whether flash attention was on.
+	if !s.Observed.LayersUnknown || !s.Observed.FlashAttentionUnknown {
+		t.Errorf("observed %+v, want layers and flash attention unknown", s.Observed)
 	}
 	b, _ := os.ReadFile(calls)
 	first := strings.SplitN(string(b), "\n", 2)[0]
