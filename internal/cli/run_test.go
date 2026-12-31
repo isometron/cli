@@ -480,3 +480,41 @@ func TestNotRecordedNotes(t *testing.T) {
 		t.Errorf("all recorded: %q", got)
 	}
 }
+
+// Spec v0.2 section 10: "slowed during measurement" is a note (compared as
+// normal), shown once per model with every depth where it applies.
+func TestSlowedNote(t *testing.T) {
+	steady := &bench.Metric{SamplesTPS: []float64{35, 36, 36.3, 36.2, 36.4, 36.3, 36.3}}
+	slowed := &bench.Metric{SamplesTPS: []float64{35, 36, 36.3, 36.2, 36.0, 34.0, 33.0}}
+	results := []bench.DepthResult{
+		{Depth: 0, Status: "ok", PP: steady, TG: steady},
+		{Depth: 8192, Status: "ok", PP: slowed, TG: steady},
+		{Depth: 32768, Status: "ok", PP: steady, TG: slowed},
+	}
+	want := "qwen3-4b: slowed during measurement at 8K and 32K (the machine slowed as it heated; the result is still compared)"
+	if got := slowedNote("qwen3-4b", results); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if got := slowedNote("qwen3-4b", results[:1]); got != "" {
+		t.Errorf("no slowed depth: got %q", got)
+	}
+}
+
+// The note appears under the summary of a real run, prefixed "Note:".
+func TestRunPrintsSlowedNote(t *testing.T) {
+	noNetwork(t)
+	m4Machine(t)
+	fakeModel(t)
+	const settings = `"backends":"MTL,BLAS","n_batch":2048,"n_ubatch":512,"n_threads":4,"type_k":"f16","type_v":"f16","split_mode":"layer"`
+	bin := benchScript(t, `echo '[{"n_prompt":512,"n_gen":0,`+settings+`,"samples_ts":[300,310,316,317,316,318,317]},{"n_prompt":0,"n_gen":128,`+settings+`,"samples_ts":[35,36,36.3,36.2,36.0,34.0,33.0]}]'
+echo "load_tensors: offloaded 37/37 layers to GPU" >&2; echo "llama_context: flash_attn = enabled" >&2
+`)
+	var stdout, errb bytes.Buffer
+	if code := Main([]string{"run", "--yes", "--no-sustained", "--models", "qwen3-4b", "--out", t.TempDir(), "--no-update-check", "--llama-bench", bin}, &stdout, &errb); code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, stdout.String(), errb.String())
+	}
+	want := "\nNote: qwen3-4b: slowed during measurement at 0, 8K and 32K (the machine slowed as it heated; the result is still compared)\n"
+	if !strings.Contains(stdout.String(), want) {
+		t.Errorf("output lacks %q:\n%s", want, stdout.String())
+	}
+}

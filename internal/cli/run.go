@@ -168,7 +168,8 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	usable := fit.UsableMemory(machine)
 
 	var rows []summary.Row
-	var notes []string
+	var notes []string       // printed as warnings under the summary
+	var slowedNotes []string // printed as notes under the summary
 	var written []string
 	if len(servers) > 0 {
 		notes = append(notes, otherServerNote(servers))
@@ -243,6 +244,9 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		}
 		notes = append(notes, runNotes(m.ID, r.Flags, r.Warnings)...)
 		notes = append(notes, notRecordedNotes(m.ID, observed, results)...)
+		if n := slowedNote(m.ID, results); n != "" {
+			slowedNotes = append(slowedNotes, n)
+		}
 		row := summary.Row{ModelID: m.ID, Results: results}
 		if observed != nil {
 			row.Backend = observed.Backend
@@ -263,6 +267,9 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		}
 		for _, n := range notes {
 			fmt.Fprintln(stdout, "Warning: "+n)
+		}
+		for _, n := range slowedNotes {
+			fmt.Fprintln(stdout, "Note: "+n)
 		}
 		fmt.Fprintf(stdout, "\nResults saved to %s\n", o.out)
 	}
@@ -346,6 +353,24 @@ func runNotes(modelID string, flags, warnings []string) []string {
 		notes = append(notes, fmt.Sprintf("%s: unstable (a metric varied by more than 10%% across repeats 3-7; close other apps and run again)", modelID))
 	}
 	return notes
+}
+
+// slowedNote is the note for a model with any measurement "slowed during
+// measurement" (spec v0.2 section 10), naming its depths; "" when none.
+func slowedNote(modelID string, results []bench.DepthResult) string {
+	var depths []string
+	for _, d := range results {
+		if d.Status != "ok" {
+			continue
+		}
+		if slices.Contains(result.MetricNotes(d.PP), result.NoteSlowed) || slices.Contains(result.MetricNotes(d.TG), result.NoteSlowed) {
+			depths = append(depths, summary.DepthLabel(d.Depth))
+		}
+	}
+	if len(depths) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s: slowed during measurement at %s (the machine slowed as it heated; the result is still compared)", modelID, procs.JoinNames(depths))
 }
 
 // fitsAt predicts, before each depth, whether model fits in usable bytes
