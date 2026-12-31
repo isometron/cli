@@ -630,7 +630,7 @@ func selectModels(o runOptions, machine hw.Machine, stdout io.Writer) (models []
 			return nil, nil, fmt.Errorf("unknown model %q; valid IDs: %s", id, strings.Join(ids, ", "))
 		}
 		if fits, needMiB, _ := fit.DepthFits(m, 0, usable); !fits {
-			q := fmt.Sprintf("%s likely won't fit (needs ~%.1f GB, you have %.1f GB usable). Continue?",
+			q := fmt.Sprintf("%s likely won't fit (needs ~%.1f GB plus a 10%% margin, you have %.1f GB usable). Continue?",
 				m.ID, float64(needMiB)*(1<<20)/1e9, float64(usable)/1e9)
 			if !prompt.Confirm(stdin, stdout, q, isInteractive(), o.yes, false) {
 				if !isInteractive() || o.yes {

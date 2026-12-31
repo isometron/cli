@@ -64,7 +64,8 @@ func TestTinyMachineHasNoNegativeMemory(t *testing.T) {
 }
 
 // A measured memory need (spec v0.2 section 6) plus the 10% margin decides
-// whether a depth fits.
+// whether a depth fits; the need reported is the published figure, without
+// the margin (spec section 3: the result records the memory needed).
 func TestDepthFitsMeasured(t *testing.T) {
 	m := model(t, "qwen3-4b")
 	m.MemoryNeededMiB = map[int]int64{0: 3090, 8192: 4258, 32768: 7762}
@@ -72,11 +73,19 @@ func TestDepthFitsMeasured(t *testing.T) {
 	for depth, want := range map[int]struct {
 		fits bool
 		need int64
-	}{0: {true, 3399}, 8192: {true, 4684}, 32768: {false, 8539}} {
+	}{0: {true, 3090}, 8192: {true, 4258}, 32768: {false, 7762}} {
 		fits, need, u := DepthFits(m, depth, usable)
 		if fits != want.fits || need != want.need || u != 6144 {
 			t.Errorf("depth %d: fits %v, need %d MiB, usable %d MiB; want %v, %d, 6144", depth, fits, need, u, want.fits, want.need)
 		}
+	}
+	// The margin is only in the comparison: 8,000 MiB usable is more than the
+	// 7,762 MiB needed at 32K, but less than 7,762 + 10% (8,539).
+	if fits, need, u := DepthFits(m, 32768, 8000*mib); fits || need != 7762 || u != 8000 {
+		t.Errorf("8000 MiB at 32K: fits %v, need %d, usable %d; want false, 7762, 8000", fits, need, u)
+	}
+	if fits, _, _ := DepthFits(m, 32768, 8539*mib); !fits {
+		t.Error("8539 MiB at 32K should fit (7,762 + 10%)")
 	}
 }
 
@@ -115,8 +124,8 @@ func TestDepthFitsWithMeasuredFigures(t *testing.T) {
 	}
 	pi := UsableMemory(hw.Machine{Board: "Raspberry Pi 5 Model B Rev 1.1", RAMBytes: 8255872 << 10}) // its /proc/meminfo
 	fits, need, usable := DepthFits(q, 32768, pi)
-	if fits || need != 8539 || usable != 6014 {
-		t.Errorf("Pi 5 8 GB at 32K: fits %v, need %d MiB, usable %d MiB; want false, 8539, 6014", fits, need, usable)
+	if fits || need != 7762 || usable != 6014 {
+		t.Errorf("Pi 5 8 GB at 32K: fits %v, need %d MiB, usable %d MiB; want false, 7762, 6014", fits, need, usable)
 	}
 	if fits, _, _ := DepthFits(q, 8192, pi); !fits {
 		t.Error("Pi 5 8 GB at 8K should fit (4,258 MiB + 10%)")
@@ -126,8 +135,8 @@ func TestDepthFitsWithMeasuredFigures(t *testing.T) {
 		t.Error("16 GB Mac at 32K should fit")
 	}
 	// The largest standard model on a 24 GB card: Qwen3.8-27B at 32K needs
-	// 19,266 MiB + 10% = 21,193 MiB.
-	if fits, need, _ := DepthFits(model(t, "qwen3.8-27b"), 32768, 24*gib); !fits || need != 21193 {
+	// 19,266 MiB (+ 10% = 21,193 MiB, which fits).
+	if fits, need, _ := DepthFits(model(t, "qwen3.8-27b"), 32768, 24*gib); !fits || need != 19266 {
 		t.Errorf("qwen3.8-27b on 24 GiB at 32K: fits %v, need %d", fits, need)
 	}
 }

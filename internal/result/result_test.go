@@ -213,7 +213,7 @@ func goldenFiles(t *testing.T) map[string]any {
 		"result-predicted.json": New(pi, qwen4b(t), build, &bench.Observed{Backend: "CPU", LayersOffloaded: 37, LayersTotal: 37, FlashAttention: true, TypeK: "f16", TypeV: "f16", Batch: 2048, UBatch: 512, Threads: 4, SplitMode: "layer"}, []bench.DepthResult{
 			{Depth: 0, Status: "ok", PP: &pp, TG: &tg, Memory: &mem},
 			{Depth: 8192, Status: "ok", PP: &pp, TG: &tg, Memory: &mem},
-			{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 8539, UsableMiB: 6144},
+			{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 7762, UsableMiB: 6144},
 		}, "", Scrubber{Homes: []string{"/home/pi"}}, measure),
 		"result-max-context.json": New(m4, qwen4b(t), build, &obs, []bench.DepthResult{
 			{Depth: 0, Status: "ok", PP: &pp, TG: &tg, Memory: &mem},
@@ -553,13 +553,13 @@ func TestSettingsNotRecordedAreNull(t *testing.T) {
 func TestPredictedDidNotFitInFile(t *testing.T) {
 	r := New(pi, qwen4b(t), build, &bench.Observed{Backend: "CPU", LayersTotal: 37}, []bench.DepthResult{
 		{Depth: 8192, Status: "did_not_fit", Reason: "out of memory (killed by the system)"},
-		{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 8539, UsableMiB: 6144},
+		{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 7762, UsableMiB: 6144},
 	}, "", Scrubber{}, measure)
-	if a, p := r.Results[0], r.Results[1]; a.Predicted == nil || *a.Predicted || a.NeedMiB != nil || p.Predicted == nil || !*p.Predicted || *p.NeedMiB != 8539 || *p.UsableMiB != 6144 {
+	if a, p := r.Results[0], r.Results[1]; a.Predicted == nil || *a.Predicted || a.NeedMiB != nil || p.Predicted == nil || !*p.Predicted || *p.NeedMiB != 7762 || *p.UsableMiB != 6144 {
 		t.Errorf("attempted %+v, predicted %+v", a, p)
 	}
 	b, _ := Marshal(r)
-	for _, want := range []string{`"predicted": true`, `"need_mib": 8539`, `"usable_mib": 6144`, `"predicted": false`} {
+	for _, want := range []string{`"predicted": true`, `"need_mib": 7762`, `"usable_mib": 6144`, `"predicted": false`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("file lacks %s", want)
 		}

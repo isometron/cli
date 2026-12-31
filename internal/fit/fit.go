@@ -50,16 +50,17 @@ func Fits(model spec.Model, usable int64) bool {
 }
 
 // DepthFits reports whether model fits at depth in usable bytes (spec v0.2
-// section 6), with the need and the usable memory in MiB. The need is the
-// published memory needed at that depth plus a 10% margin; when it isn't
-// measured yet (0 or missing), it is Required plus an estimated context
-// cache for the depth.
+// section 6), with the need and the usable memory in MiB as the result file
+// records them. The need is the published memory needed at that depth, and
+// it fits when the need plus a 10% margin is at most the usable memory; the
+// margin is only in the comparison. When the need isn't measured yet (0 or
+// missing), it is Required plus an estimated context cache for the depth,
+// with no further margin.
 func DepthFits(model spec.Model, depth int, usable int64) (fits bool, needMiB, usableMiB int64) {
-	var need int64 // bytes
 	if measured := model.MemoryNeededMiB[depth]; measured > 0 {
-		need = (measured*11 + 9) / 10 * mib // +10%, rounded up to a MiB
-	} else {
-		need = Required(model) + int64(depth)*estimatedCacheBytesPerToken
+		withMargin := (measured*11 + 9) / 10 * mib // +10%, rounded up to a MiB
+		return withMargin <= usable, measured, usable / mib
 	}
+	need := Required(model) + int64(depth)*estimatedCacheBytesPerToken
 	return need <= usable, (need + mib - 1) / mib, usable / mib
 }

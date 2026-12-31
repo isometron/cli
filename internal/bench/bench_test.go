@@ -518,7 +518,7 @@ func TestPredictedDidNotFitSkipsDepth(t *testing.T) {
 	opt := Options{
 		Cooling: func(int, time.Duration) { pauses++ },
 		Fits: func(depth int) (bool, int64, int64) {
-			return depth < 32768, 8539, 6144
+			return depth < 32768, 7762, 6144
 		},
 	}
 	results, _, _, err := RunModel(context.Background(), bin, "/m.gguf", 262144, opt)
@@ -526,8 +526,8 @@ func TestPredictedDidNotFitSkipsDepth(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := results[2]
-	if r.Status != "did_not_fit" || !r.Predicted || r.NeedMiB != 8539 || r.UsableMiB != 6144 || r.Reason != "predicted not to fit" {
-		t.Errorf("32K = %+v, want predicted did_not_fit with 8539 / 6144 MiB", r)
+	if r.Status != "did_not_fit" || !r.Predicted || r.NeedMiB != 7762 || r.UsableMiB != 6144 || r.Reason != "predicted not to fit" {
+		t.Errorf("32K = %+v, want predicted did_not_fit with 7762 / 6144 MiB", r)
 	}
 	if results[0].Predicted || results[1].Predicted || results[1].Status != "ok" {
 		t.Errorf("0/8K = %+v / %+v", results[0], results[1])

@@ -89,7 +89,8 @@ type DepthResult struct {
 	// when the depth never ran).
 	Memory *Memory
 	// Predicted is set on a "did_not_fit" depth that wasn't attempted because
-	// its memory need (NeedMiB) is more than the usable memory (UsableMiB).
+	// its memory need (NeedMiB, without the margin) plus the margin is more
+	// than the usable memory (UsableMiB).
 	Predicted          bool
 	NeedMiB, UsableMiB int64
 }

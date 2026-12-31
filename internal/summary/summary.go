@@ -57,13 +57,14 @@ func Table(machine hw.Machine, build bench.Build, rows []Row) string {
 }
 
 // DidNotFit describes a "did_not_fit" depth: "did not fit" when it was
-// attempted, or, when predicted, "didn't fit (needs ~9.0 GB, ~6.4 GB usable)".
+// attempted, or, when predicted, "didn't fit (predicted: needs ~8.1 GB, ~6.4
+// GB usable)" with the memory needed (without the margin) and usable.
 func DidNotFit(d bench.DepthResult) string {
 	if !d.Predicted {
 		return "did not fit"
 	}
 	gb := func(mib int64) float64 { return float64(mib) * (1 << 20) / 1e9 }
-	return fmt.Sprintf("didn't fit (needs ~%.1f GB, ~%.1f GB usable)", gb(d.NeedMiB), gb(d.UsableMiB))
+	return fmt.Sprintf("didn't fit (predicted: needs ~%.1f GB, ~%.1f GB usable)", gb(d.NeedMiB), gb(d.UsableMiB))
 }
 
 // DepthLabel shows 8192 as "8K" and 32768 as "32K".

@@ -82,8 +82,8 @@ func TestSustainedLine(t *testing.T) {
 
 // Spec v0.2 section 3: a predicted "did not fit" shows both figures.
 func TestPredictedDidNotFitShowsFigures(t *testing.T) {
-	d := bench.DepthResult{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 8539, UsableMiB: 6144}
-	if got, want := DidNotFit(d), "didn't fit (needs ~9.0 GB, ~6.4 GB usable)"; got != want {
+	d := bench.DepthResult{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 7762, UsableMiB: 6144}
+	if got, want := DidNotFit(d), "didn't fit (predicted: needs ~8.1 GB, ~6.4 GB usable)"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if got, want := DidNotFit(bench.DepthResult{Status: "did_not_fit", Reason: "out of memory"}), "did not fit"; got != want {
@@ -91,7 +91,7 @@ func TestPredictedDidNotFitShowsFigures(t *testing.T) {
 	}
 	table := Table(hw.Machine{CPU: "Broadcom BCM2712", Board: "Raspberry Pi 5", RAMBytes: 8 << 30}, bench.Build{Version: "1.2.0", Number: 13368, Commit: "abc1234"},
 		[]Row{{ModelID: "qwen3-4b", Backend: "CPU", Results: []bench.DepthResult{d}}})
-	if !strings.Contains(table, "didn't fit (needs ~9.0 GB, ~6.4 GB usable)") {
+	if !strings.Contains(table, "didn't fit (predicted: needs ~8.1 GB, ~6.4 GB usable)") {
 		t.Errorf("table:\n%s", table)
 	}
 }

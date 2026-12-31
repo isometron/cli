@@ -139,8 +139,8 @@ func TestProgressLines(t *testing.T) {
 	if got, want := progressLine("qwen3-4b", 8192, dnf, at, 3*time.Second), "qwen3-4b: depth 8K did not fit (out of memory)"; got != want {
 		t.Errorf("did not fit = %q, want %q", got, want)
 	}
-	predicted := &bench.DepthResult{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 8539, UsableMiB: 6144}
-	if got, want := progressLine("qwen3-4b", 32768, predicted, at, 0), "qwen3-4b: depth 32K didn't fit (needs ~9.0 GB, ~6.4 GB usable); not attempted"; got != want {
+	predicted := &bench.DepthResult{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 7762, UsableMiB: 6144}
+	if got, want := progressLine("qwen3-4b", 32768, predicted, at, 0), "qwen3-4b: depth 32K didn't fit (predicted: needs ~8.1 GB, ~6.4 GB usable); not attempted"; got != want {
 		t.Errorf("predicted = %q, want %q", got, want)
 	}
 	failed := &bench.DepthResult{Depth: 0, Status: "error", Reason: "llama-bench exited with status 3"}

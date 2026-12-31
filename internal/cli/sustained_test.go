@@ -278,7 +278,7 @@ func TestSustainedProgressPrinted(t *testing.T) {
 // A "yes" to "likely won't fit. Continue?" means attempt it anyway: the
 // per-depth prediction isn't applied to a model the user confirmed, so a real
 // out-of-memory would be recorded as an attempted "did not fit". Here
-// gpt-oss-20b (needs ~13.8 GB with the margin) on a 16 GB Mac (12.9 GB usable).
+// gpt-oss-20b (needs ~12.6 GB plus the 10% margin) on a 16 GB Mac (12.9 GB usable).
 func TestConfirmedModelIsAttemptedAtEveryDepth(t *testing.T) {
 	noNetwork(t)
 	m4Machine(t)
@@ -292,7 +292,7 @@ func TestConfirmedModelIsAttemptedAtEveryDepth(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, all)
 	}
-	if !strings.Contains(all, "gpt-oss-20b likely won't fit") {
+	if !strings.Contains(all, "gpt-oss-20b likely won't fit (needs ~12.6 GB plus a 10% margin, you have 12.9 GB usable). Continue? [y/N]") {
 		t.Errorf("no fit prompt:\n%s", all)
 	}
 	lines := callLines(t, calls)
@@ -301,5 +301,38 @@ func TestConfirmedModelIsAttemptedAtEveryDepth(t *testing.T) {
 	}
 	if strings.Contains(all, "not attempted") {
 		t.Errorf("a confirmed model was still skipped by the prediction:\n%s", all)
+	}
+}
+
+// Spec v0.2 section 3: a depth predicted not to fit records the memory
+// needed, the published figure (7,762 MiB for qwen3-4b at 32K), not the
+// figure plus the 10% margin used in the comparison. A Raspberry Pi 5 8 GB
+// (6,014 MiB usable) runs 0 and 8K and predicts 32K.
+func TestPredictedNeedIsThePublishedFigure(t *testing.T) {
+	noNetwork(t)
+	fakeModel(t)
+	old := detectMachine
+	detectMachine = func() (hw.Machine, error) {
+		return hw.Machine{OSFamily: "linux", OS: "Debian GNU/Linux", OSVersion: "12", CPU: "Cortex-A76", Board: "Raspberry Pi 5 Model B Rev 1.1", RAMBytes: 8255872 << 10}, nil
+	}
+	t.Cleanup(func() { detectMachine = old })
+	bin, _ := workingBench(t)
+	out := filepath.Join(t.TempDir(), "r")
+	var stdout, errb bytes.Buffer
+	if code := Main([]string{"run", "--yes", "--no-sustained", "--models", "qwen3-4b", "--out", out, "--no-update-check", "--llama-bench", bin}, &stdout, &errb); code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, stdout.String(), errb.String())
+	}
+	if want := "qwen3-4b  32K    didn't fit (predicted: needs ~8.1 GB, ~6.3 GB usable)"; !strings.Contains(stdout.String(), want) {
+		t.Errorf("summary lacks %q:\n%s", want, stdout.String())
+	}
+	entries, _ := os.ReadDir(out)
+	if len(entries) != 1 {
+		t.Fatalf("result files = %v", entries)
+	}
+	b, _ := os.ReadFile(filepath.Join(out, entries[0].Name()))
+	for _, want := range []string{`"need_mib": 7762`, `"usable_mib": 6014`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("result file lacks %s:\n%s", want, b)
+		}
 	}
 }

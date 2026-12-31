@@ -110,8 +110,9 @@ type DepthResult struct {
 	SensorsAfter  []Reading `json:"sensors_after"`
 	Memory        *Memory   `json:"memory"`
 	// Predicted is set on every "did_not_fit": true when the depth wasn't
-	// attempted because NeedMiB (memory needed plus margin) is more than
-	// UsableMiB, false when it was attempted and failed.
+	// attempted because NeedMiB (the published memory needed, spec section
+	// 6) plus the 10% margin is more than UsableMiB, false when it was
+	// attempted and failed.
 	Predicted *bool  `json:"predicted,omitempty"`
 	NeedMiB   *int64 `json:"need_mib,omitempty"`
 	UsableMiB *int64 `json:"usable_mib,omitempty"`
