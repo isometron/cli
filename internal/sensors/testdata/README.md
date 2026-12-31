@@ -11,3 +11,9 @@
   Raspberry Pi's `vcgencmd measure_temp`, `get_throttled` and
   `pmic_read_adc`. They are not captures from real machines; CLI v0.4
   Task 8 checks them against the real outputs.
+- `nvidia-smi-event-header.csv`: shaped like the real output on an A100
+  (driver 595) and an RTX 5060 Ti (driver 620): queried with
+  `clocks_throttle_reasons.active`, they print the header as
+  `clocks_event_reasons.active`. The values are synthetic.
+- `nvidia-smi-2gpus-power-temp.csv`: **synthetic**, the answer to the last
+  fallback query (power and temperature only).

@@ -5,6 +5,7 @@ package sensors
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"time"
 )
@@ -31,11 +32,16 @@ type Reading struct {
 // commandTimeout bounds each sensor command, so a hung tool never holds up a run.
 const commandTimeout = 5 * time.Second
 
-// run runs a command and returns its output; tests replace it.
+// run runs a command and returns its output; tests replace it. When the
+// command timed out or ctx ended, the error wraps the context's error.
 var run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).Output()
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	if err != nil && ctx.Err() != nil {
+		return out, fmt.Errorf("%s: %w", name, ctx.Err())
+	}
+	return out, err
 }
 
 // Read returns every reading available on this machine: NVIDIA GPUs
