@@ -333,6 +333,9 @@ func sustained(ctx context.Context, o runOptions, machine hw.Machine, build benc
 		return "", "", false
 	}
 	st.SensorsBefore, st.SensorsAfter = before, readSensors(ctx)
+	if ctx.Err() != nil { // Ctrl-C while the sensors were read: write nothing
+		return "", "", false
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return "", "", false

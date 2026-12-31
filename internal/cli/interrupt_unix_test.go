@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/isometron/cli/internal/bench"
+	"github.com/isometron/cli/internal/sensors"
 )
 
 // `kill <pid>` (SIGTERM, e.g. stopping a nohup run) stops the run like Ctrl-C:
@@ -119,5 +120,39 @@ func TestInterruptDuringSustainedWritesNothing(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(out); len(entries) != 0 {
 		t.Errorf("result files written: %v", entries)
+	}
+}
+
+// Ctrl-C (here SIGTERM) while the sensors are read right after the sustained
+// test: the run says no result file was written, so none is.
+func TestInterruptAfterSustainedTestWritesNothing(t *testing.T) {
+	noNetwork(t)
+	m4Machine(t)
+	fakeModel(t)
+	bin, _ := workingBench(t)
+	reads := 0
+	old := readSensors
+	readSensors = func(ctx context.Context) []sensors.Reading {
+		reads++
+		if reads == 2 { // after the sustained test
+			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+		}
+		return []sensors.Reading{}
+	}
+	t.Cleanup(func() { readSensors = old })
+
+	out := filepath.Join(t.TempDir(), "results")
+	var stdout, errb bytes.Buffer
+	code := Main([]string{"run", "--yes", "--models", "qwen3-4b", "--out", out, "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
+	all := stdout.String() + errb.String()
+	if code != 1 || !strings.Contains(all, "sustained test: interrupted; no result file written") {
+		t.Errorf("exit %d, want 1 and the interrupted line:\n%s", code, all)
+	}
+	if entries, _ := os.ReadDir(out); len(entries) != 0 {
+		t.Errorf("result files written after Ctrl-C: %v\n%s", entries, all)
 	}
 }
