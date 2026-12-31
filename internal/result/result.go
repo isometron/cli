@@ -300,11 +300,9 @@ func toMetric(m *bench.Metric) *Metric {
 	if m == nil {
 		return nil
 	}
-	keptFrom := bench.KeptFrom
-	if len(m.SamplesTPS) <= spec.WarmupRepeats {
-		keptFrom = 1
-	}
-	return &Metric{MedianTPS: m.MedianTPS, StddevTPS: m.StddevTPS, SamplesTPS: m.SamplesTPS, KeptFrom: keptFrom, Notes: MetricNotes(m)}
+	// ParseBenchJSON accepts only the standard spec.Repetitions samples, so
+	// the warm-up repeats are always left out: kept_from is always KeptFrom.
+	return &Metric{MedianTPS: m.MedianTPS, StddevTPS: m.StddevTPS, SamplesTPS: m.SamplesTPS, KeptFrom: bench.KeptFrom, Notes: MetricNotes(m)}
 }
 
 // Marshal encodes r as indented JSON without HTML escaping, so log text

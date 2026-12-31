@@ -1,8 +1,8 @@
 package bench
 
 // Memory lines read from llama-bench's verbose log, confirmed against
-// llama.cpp build b13041 (Metal, CUDA, CPU); CLI v0.4 Task 8 checks them
-// against v1.2.0 (b13368):
+// llama.cpp v1.2.0 (b13368) on Metal (Apple M4) and CUDA (A100, RTX 5060 Ti);
+// CPU-only machines were last checked on b13041 (the Pi run is still to do):
 //
 //	load_tensors:  MTL0_Mapped model buffer size =  2375.91 MiB              (one per buffer)
 //	llama_context: constructing llama_context                                (starts each context)

@@ -1,7 +1,7 @@
 package bench
 
-// Log lines this package relies on, confirmed against llama.cpp build b13041
-// (official macOS arm64 binary) on an Apple M4 with `-v`:
+// Log lines this package relies on, confirmed with `-v` against llama.cpp
+// v1.2.0 (b13368) on Metal (Apple M4) and CUDA (A100, RTX 5060 Ti):
 //
 //	load_tensors: offloaded 37/37 layers to GPU
 //	llama_context: flash_attn            = enabled
