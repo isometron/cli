@@ -75,7 +75,7 @@ if [ -n "${ISOMETRON_SOURCE_ONLY:-}" ]; then
 	return 0 2>/dev/null || exit 0
 fi
 
-ISOMETRON_VERSION="v0.3.1"
+ISOMETRON_VERSION="v0.4.0"
 MODELS=""
 
 usage() {
