@@ -559,3 +559,80 @@ func TestDefaultRunNamesModelsThatDontFit(t *testing.T) {
 		t.Errorf("--models qwen3-4b: err %v, output %q", err, out.String())
 	}
 }
+
+// Spec v0.2 section 5 defines a 10-minute sustained test, so one that fails
+// partway (here at 9 minutes 12 seconds, on llama-bench's third run) saves
+// nothing; the message says when and why, and the models are still measured.
+func TestSustainedFailureIsExplained(t *testing.T) {
+	noNetwork(t)
+	m4Machine(t)
+	fakeModel(t)
+	dir := t.TempDir()
+	count, calls := filepath.Join(dir, "count"), filepath.Join(dir, "calls")
+	const settings = `"backends":"MTL,BLAS","n_batch":2048,"n_ubatch":512,"n_threads":4,"type_k":"f16","type_v":"f16","split_mode":"layer"`
+	bin := benchScript(t, `echo "$@" >> "`+calls+`"
+case " $* " in
+*" -p 0 "*)
+  echo x >> "`+count+`"
+  if [ "$(wc -l < "`+count+`")" -ge 3 ]; then
+    echo "ggml_cuda_compute_forward: some start-up line" >&2
+    echo "CUDA error: an illegal memory access was encountered" >&2
+    exit 1
+  fi
+  echo '[{"n_prompt":0,"n_gen":128,`+settings+`,"samples_ts":[36.5]}]' ;;
+*) echo '[{"n_prompt":512,"n_gen":0,`+settings+`,"samples_ts":[300,310,316,317,316,318,317]},{"n_prompt":0,"n_gen":128,`+settings+`,"samples_ts":[35,36,36.3,36.2,36.4,36.3,36.3]}]'
+   echo "load_tensors: offloaded 37/37 layers to GPU" >&2; echo "llama_context: flash_attn = enabled" >&2 ;;
+esac
+`)
+	oldD, oldNow := bench.SustainedDuration, bench.Now
+	t.Cleanup(func() { bench.SustainedDuration, bench.Now = oldD, oldNow })
+	bench.SustainedDuration = 10 * time.Minute
+	base, n := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC), 0
+	bench.Now = func() time.Time { // start, then each run ends 3 min 4 s later
+		at := base.Add(time.Duration(n) * (3*time.Minute + 4*time.Second))
+		n++
+		return at
+	}
+	out := filepath.Join(t.TempDir(), "results")
+	var stdout, errb bytes.Buffer
+	code := Main([]string{"run", "--yes", "--models", "qwen3-4b", "--out", out, "--no-update-check", "--llama-bench", bin}, &stdout, &errb)
+	all := stdout.String() + errb.String()
+	if code != 1 {
+		t.Errorf("exit %d, want 1 (a part of the run failed)", code)
+	}
+	want := "Sustained test failed after 9 minutes 12 seconds: llama-bench exited with status 1: CUDA error: an illegal memory access was encountered. " +
+		"No sustained result was saved, because the spec measures 10 minutes. The models will still be measured.\n"
+	if !strings.Contains(errb.String(), want) {
+		t.Errorf("stderr lacks\n%q\nstdout+stderr:\n%s", want, all)
+	}
+	entries, _ := os.ReadDir(out)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if len(names) != 1 || !strings.HasSuffix(names[0], "_qwen3-4b.json") {
+		t.Errorf("result files = %v, want only the qwen3-4b file (no sustained file)", names)
+	}
+	if lines := callLines(t, calls); len(lines) != 6 {
+		t.Errorf("llama-bench calls = %d, want 3 sustained runs then 3 depths:\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+}
+
+// How long a failed sustained test ran, in words.
+func TestElapsedWords(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		0:                                      "less than a second",
+		500 * time.Millisecond:                 "less than a second",
+		time.Second:                            "1 second",
+		12 * time.Second:                       "12 seconds",
+		time.Minute:                            "1 minute",
+		time.Minute + time.Second:              "1 minute 1 second",
+		9*time.Minute + 12*time.Second:         "9 minutes 12 seconds",
+		9*time.Minute + 12900*time.Millisecond: "9 minutes 12 seconds",
+		75 * time.Minute:                       "75 minutes",
+	} {
+		if got := elapsedWords(d); got != want {
+			t.Errorf("elapsedWords(%s) = %q, want %q", d, got, want)
+		}
+	}
+}

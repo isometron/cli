@@ -337,7 +337,10 @@ func sustained(ctx context.Context, o runOptions, machine hw.Machine, build benc
 		return "", "", false
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
+		// Spec v0.2 section 5 measures 10 minutes, so a part isn't saved.
+		ran := time.Duration(st.DurationS * float64(time.Second))
+		fmt.Fprintf(stderr, "Sustained test failed after %s: %s. No sustained result was saved, because the spec measures 10 minutes. The models will still be measured.\n",
+			elapsedWords(ran), strings.TrimRight(err.Error(), ". "))
 		return "", "", false
 	}
 	r := result.NewSustained(machine, m, build, st, sc, started)
@@ -752,4 +755,27 @@ func urlFlag(u string) string {
 		return ""
 	}
 	return " --url " + u
+}
+
+// elapsedWords says how long something ran, in whole minutes and seconds:
+// "9 minutes 12 seconds", "1 minute", "12 seconds", "less than a second".
+func elapsedWords(d time.Duration) string {
+	secs := int(d / time.Second)
+	if secs < 1 {
+		return "less than a second"
+	}
+	unit := func(n int, one string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return strconv.Itoa(n) + " " + one + "s"
+	}
+	var parts []string
+	if m := secs / 60; m > 0 {
+		parts = append(parts, unit(m, "minute"))
+	}
+	if s := secs % 60; s > 0 {
+		parts = append(parts, unit(s, "second"))
+	}
+	return strings.Join(parts, " ")
 }
