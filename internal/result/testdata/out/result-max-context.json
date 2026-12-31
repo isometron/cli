@@ -1,0 +1,118 @@
+{
+  "schema_version": "0.2",
+  "spec_version": "0.2",
+  "cli_version": "dev",
+  "measured_at": "2026-12-06T20:01:02Z",
+  "kind": "model",
+  "hardware": {
+    "os_family": "darwin",
+    "cpu": "Apple M4",
+    "ram_bytes": 17179869184,
+    "apple_chip": "Apple M4",
+    "board": null,
+    "gpus": []
+  },
+  "software": {
+    "os": "macOS",
+    "os_version": "26.6.2",
+    "kernel": null,
+    "gpu_driver": null,
+    "cuda_version": null,
+    "runtime": {
+      "name": "llama.cpp",
+      "version": "1.1.1-dev",
+      "build_number": 13041,
+      "build_commit": "56354d960",
+      "backend": "Metal"
+    }
+  },
+  "model": {
+    "id": "qwen3-4b",
+    "repository": "bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF",
+    "revision": "ae44f08e1392f39c0e474af10c3ff8355c8b6688",
+    "file": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+    "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e",
+    "format": "gguf",
+    "quantization": "Q4_K_M"
+  },
+  "settings": {
+    "gpu_layers_offloaded": 37,
+    "gpu_layers_total": 37,
+    "flash_attention": true,
+    "kv_cache_type_k": "f16",
+    "kv_cache_type_v": "f16",
+    "batch_size": 2048,
+    "ubatch_size": 512,
+    "threads": 4,
+    "split_mode": "layer"
+  },
+  "results": [
+    {
+      "depth": 0,
+      "status": "ok",
+      "pp": {
+        "median_tps": 311.799,
+        "stddev_tps": 1.6532155636818906,
+        "samples_tps": [
+          305.112,
+          309.874,
+          312.386,
+          311.613,
+          310.848,
+          311.799,
+          315.148
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "tg": {
+        "median_tps": 35.7066,
+        "stddev_tps": 0.323442065909799,
+        "samples_tps": [
+          35.1702,
+          35.8811,
+          36.3139,
+          36.0036,
+          35.5788,
+          35.5546,
+          35.7066
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "sensors_before": null,
+      "sensors_after": null,
+      "memory": {
+        "model_mib": 2680.19,
+        "context_cache_mib": 72,
+        "working_buffers_mib": 337.79,
+        "total_mib": 3089.98
+      }
+    },
+    {
+      "depth": 8192,
+      "status": "did_not_fit",
+      "reason": "exceeds model max context",
+      "sensors_before": null,
+      "sensors_after": null,
+      "memory": null,
+      "predicted": false
+    },
+    {
+      "depth": 32768,
+      "status": "did_not_fit",
+      "reason": "exceeds model max context",
+      "sensors_before": null,
+      "sensors_after": null,
+      "memory": null,
+      "predicted": false
+    }
+  ],
+  "flags": [],
+  "warnings": [],
+  "raw_log": "",
+  "log_omitted": {
+    "create_tensor": 0,
+    "llama_graph_n_input_tensors": 0
+  }
+}

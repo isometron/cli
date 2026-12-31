@@ -2,6 +2,10 @@ package cli
 
 import (
 	"context"
+	"time"
+
+	"github.com/isometron/cli/internal/bench"
+	"github.com/isometron/cli/internal/sensors"
 
 	"github.com/isometron/cli/internal/procs"
 	"os"
@@ -30,6 +34,12 @@ func TestMain(m *testing.M) {
 	// Never ask a real Ollama or LM Studio on the developer's machine; tests that
 	// care choose the answer.
 	servingCheck = func(context.Context, string) procs.State { return procs.Unknown }
+	// No test waits through a real 60-second cool-down; tests that care set it.
+	bench.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	// No real nvidia-smi, ioreg or vcgencmd: the tests' machine has no sensors.
+	readSensors = func(context.Context) []sensors.Reading { return []sensors.Reading{} }
+	// The sustained test is one run, not 10 minutes.
+	bench.SustainedDuration = 0
 	// Run in a scratch folder, so anything a test writes to a relative path
 	// (run's default isometron-results/) never lands in the source tree.
 	pkg, _ := os.Getwd()

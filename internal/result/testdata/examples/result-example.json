@@ -1,0 +1,451 @@
+{
+  "schema_version": "0.2",
+  "spec_version": "0.2",
+  "cli_version": "0.4.0",
+  "measured_at": "2027-01-12T20:00:00Z",
+  "kind": "model",
+  "hardware": {
+    "os_family": "linux",
+    "cpu": "AMD EPYC 7742 64-Core Processor",
+    "ram_bytes": 270582939648,
+    "apple_chip": null,
+    "board": null,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3090",
+        "memory_bytes": 25769803776
+      },
+      {
+        "name": "NVIDIA GeForce RTX 3090",
+        "memory_bytes": 25769803776
+      }
+    ]
+  },
+  "software": {
+    "os": "Ubuntu",
+    "os_version": "24.04",
+    "kernel": "6.8.0-48-generic",
+    "gpu_driver": "570.86.15",
+    "cuda_version": "12.8",
+    "runtime": {
+      "name": "llama.cpp",
+      "version": "1.2.0",
+      "build_number": 13368,
+      "build_commit": "3c7f1e2a9",
+      "backend": "CUDA"
+    }
+  },
+  "model": {
+    "id": "qwen3.8-27b",
+    "repository": "bartowski/Qwen3.8-27B-GGUF",
+    "revision": "87410e7b9a5c21e6ca70c0c9cc5237de909fe621",
+    "file": "Qwen3.8-27B-Q4_K_M.gguf",
+    "sha256": "880a52af8317974f7b4b064a6bc29ff49e188b91aa218e08eea3078b6b1cc673",
+    "format": "gguf",
+    "quantization": "Q4_K_M"
+  },
+  "settings": {
+    "gpu_layers_offloaded": 65,
+    "gpu_layers_total": 65,
+    "flash_attention": true,
+    "kv_cache_type_k": "f16",
+    "kv_cache_type_v": "f16",
+    "batch_size": 2048,
+    "ubatch_size": 512,
+    "threads": 32,
+    "split_mode": "layer"
+  },
+  "results": [
+    {
+      "depth": 0,
+      "status": "ok",
+      "pp": {
+        "median_tps": 1842.3,
+        "stddev_tps": 5.804,
+        "samples_tps": [
+          1781.4,
+          1829.6,
+          1842.3,
+          1835.2,
+          1849.9,
+          1838.7,
+          1846.0
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "tg": {
+        "median_tps": 31.4,
+        "stddev_tps": 0.084,
+        "samples_tps": [
+          31.0,
+          31.3,
+          31.4,
+          31.3,
+          31.5,
+          31.4,
+          31.3
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "sensors_before": [
+        {
+          "device": "GPU 0",
+          "name": "power",
+          "value": 28.3,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "temperature",
+          "value": 41,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "power",
+          "value": 24.9,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "temperature",
+          "value": 39,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        }
+      ],
+      "sensors_after": [
+        {
+          "device": "GPU 0",
+          "name": "power",
+          "value": 221.6,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "temperature",
+          "value": 58,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "power",
+          "value": 214.0,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "temperature",
+          "value": 55,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        }
+      ],
+      "memory": {
+        "model_mib": 16395.97,
+        "context_cache_mib": 181.62,
+        "working_buffers_mib": 893.25,
+        "total_mib": 17470.84
+      }
+    },
+    {
+      "depth": 8192,
+      "status": "ok",
+      "pp": {
+        "median_tps": 1617.4,
+        "stddev_tps": 2.056,
+        "samples_tps": [
+          1590.2,
+          1611.8,
+          1617.4,
+          1620.1,
+          1614.9,
+          1618.8,
+          1616.2
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "tg": {
+        "median_tps": 29.2,
+        "stddev_tps": 0.071,
+        "samples_tps": [
+          28.9,
+          29.1,
+          29.2,
+          29.2,
+          29.1,
+          29.3,
+          29.2
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "sensors_before": [
+        {
+          "device": "GPU 0",
+          "name": "power",
+          "value": 29.1,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "temperature",
+          "value": 44,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "power",
+          "value": 25.6,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "temperature",
+          "value": 42,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        }
+      ],
+      "sensors_after": [
+        {
+          "device": "GPU 0",
+          "name": "power",
+          "value": 229.4,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "temperature",
+          "value": 61,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "power",
+          "value": 219.8,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "temperature",
+          "value": 58,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        }
+      ],
+      "memory": {
+        "model_mib": 16395.97,
+        "context_cache_mib": 693.62,
+        "working_buffers_mib": 901.25,
+        "total_mib": 17990.84
+      }
+    },
+    {
+      "depth": 32768,
+      "status": "ok",
+      "pp": {
+        "median_tps": 1207.9,
+        "stddev_tps": 1.919,
+        "samples_tps": [
+          1188.5,
+          1203.7,
+          1207.9,
+          1210.3,
+          1205.6,
+          1209.1,
+          1206.4
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "tg": {
+        "median_tps": 24.4,
+        "stddev_tps": 0.055,
+        "samples_tps": [
+          24.1,
+          24.3,
+          24.4,
+          24.3,
+          24.4,
+          24.4,
+          24.3
+        ],
+        "kept_from": 3,
+        "notes": []
+      },
+      "sensors_before": [
+        {
+          "device": "GPU 0",
+          "name": "power",
+          "value": 29.8,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "temperature",
+          "value": 45,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "power",
+          "value": 26.0,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "temperature",
+          "value": 43,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        }
+      ],
+      "sensors_after": [
+        {
+          "device": "GPU 0",
+          "name": "power",
+          "value": 236.2,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "temperature",
+          "value": 64,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 0",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "power",
+          "value": 226.5,
+          "unit": "W",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "temperature",
+          "value": 61,
+          "unit": "C",
+          "scope": "GPU card"
+        },
+        {
+          "device": "GPU 1",
+          "name": "throttle_reasons",
+          "value": 0,
+          "unit": "bitmask",
+          "scope": "GPU card"
+        }
+      ],
+      "memory": {
+        "model_mib": 16395.97,
+        "context_cache_mib": 2229.62,
+        "working_buffers_mib": 925.25,
+        "total_mib": 19550.84
+      }
+    }
+  ],
+  "flags": [],
+  "warnings": [],
+  "raw_log": "=== llama-bench -m ~/.cache/isometron/models/Qwen3.8-27B-Q4_K_M.gguf -p 512 -n 128 -d 0 -r 7 -ngl 999 -fa on -ctk f16 -ctv f16 -b 2048 -ub 512 -o json -v\nload_tensors: offloaded 65/65 layers to GPU\n...",
+  "log_omitted": {
+    "llama_graph_n_input_tensors": 4384,
+    "create_tensor": 3495
+  }
+}

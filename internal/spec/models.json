@@ -1,5 +1,5 @@
 {
-  "spec_version": "0.1",
+  "spec_version": "0.2",
   "models": [
     {
       "id": "qwen3-4b",
@@ -8,6 +8,7 @@
       "params_total": 4022468096,
       "params_active": 4022468096,
       "max_context": 262144,
+      "memory_needed_mib": {"0": 3090, "8192": 4258, "32768": 7762},
       "gguf": {
         "repository": "bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF",
         "revision": "ae44f08e1392f39c0e474af10c3ff8355c8b6688",
@@ -29,6 +30,7 @@
       "params_total": 9653104368,
       "params_active": 9653104368,
       "max_context": 262144,
+      "memory_needed_mib": {"0": 6243, "8192": 6515, "32768": 7339},
       "gguf": {
         "repository": "bartowski/Qwen_Qwen3.5-9B-GGUF",
         "revision": "182be2fd6c7bc44887d88a91cb03ff009cc9f549",
@@ -50,6 +52,7 @@
       "params_total": 20914757184,
       "params_active": 3600000000,
       "max_context": 131072,
+      "memory_needed_mib": {"0": 12000, "8192": 12215, "32768": 12839},
       "gguf": {
         "repository": "ggml-org/gpt-oss-20b-GGUF",
         "revision": "41e8a94d15d62070b36cf4553a0250717ecf46b8",
@@ -71,6 +74,7 @@
       "params_total": 27781427952,
       "params_active": 27781427952,
       "max_context": 262144,
+      "memory_needed_mib": {"0": 17144, "8192": 17672, "32768": 19266},
       "gguf": {
         "repository": "bartowski/Qwen3.8-27B-GGUF",
         "revision": "87410e7b9a5c21e6ca70c0c9cc5237de909fe621",
@@ -92,6 +96,7 @@
       "params_total": 25805936206,
       "params_active": 3800000000,
       "max_context": 262144,
+      "memory_needed_mib": {"0": 17482, "8192": 17855, "32768": 18393},
       "gguf": {
         "repository": "bartowski/google_gemma-4-26B-A4B-it-GGUF",
         "revision": "10f3b41bcf8d3047f4e136e7197ffc2dd1654c9d",
@@ -113,6 +118,7 @@
       "params_total": 116829156672,
       "params_active": 5100000000,
       "max_context": 131072,
+      "memory_needed_mib": {"0": 60915, "8192": 61228, "32768": 62140},
       "gguf": {
         "repository": "ggml-org/gpt-oss-120b-GGUF",
         "revision": "f59990363fbbb67f01bce03e5e7bf0929e3e320b",

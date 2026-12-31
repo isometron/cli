@@ -1,0 +1,64 @@
+{
+  "schema_version": "0.2",
+  "spec_version": "0.2",
+  "cli_version": "dev",
+  "measured_at": "2026-12-06T20:01:02Z",
+  "kind": "sustained",
+  "hardware": {
+    "os_family": "linux",
+    "cpu": "Raspberry Pi 5 Model B Rev 1.0",
+    "ram_bytes": 8589934592,
+    "apple_chip": null,
+    "board": "Raspberry Pi 5 Model B Rev 1.0",
+    "gpus": []
+  },
+  "software": {
+    "os": "Debian GNU/Linux",
+    "os_version": "12",
+    "kernel": "6.6.51+rpt-rpi-2712",
+    "gpu_driver": null,
+    "cuda_version": null,
+    "runtime": {
+      "name": "llama.cpp",
+      "version": "1.1.1-dev",
+      "build_number": 13041,
+      "build_commit": "56354d960",
+      "backend": "CPU"
+    }
+  },
+  "model": {
+    "id": "qwen3-4b",
+    "repository": "bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF",
+    "revision": "ae44f08e1392f39c0e474af10c3ff8355c8b6688",
+    "file": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+    "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e",
+    "format": "gguf",
+    "quantization": "Q4_K_M"
+  },
+  "sustained": {
+    "duration_s": 600.1,
+    "sustained_tps": 4.9,
+    "first_minute_tps": 4.9,
+    "drop_pct": 0,
+    "samples": [
+      {
+        "offset_s": 30,
+        "tps": 4.9
+      },
+      {
+        "offset_s": 600.1,
+        "tps": 4.9
+      }
+    ],
+    "sensors_before": null,
+    "sensors_after": null
+  },
+  "flags": [],
+  "warnings": [],
+  "raw_log": "",
+  "log_omitted": {
+    "create_tensor": 0,
+    "llama_graph_n_input_tensors": 0,
+    "sustained_runs_after_first": 0
+  }
+}

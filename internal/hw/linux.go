@@ -29,6 +29,9 @@ func Detect() (Machine, error) {
 			break
 		}
 	}
+	// A container's CPU quota can be far below the host's cores, which
+	// llama.cpp's default thread count follows (spec v0.2 section 6).
+	m.CPULimit = CPULimit(runtime.GOOS, os.ReadFile, runtime.NumCPU())
 	cpuinfo, _ := os.ReadFile("/proc/cpuinfo")
 	var lscpu []byte
 	if ParseCPUInfo(string(cpuinfo)) == "" {

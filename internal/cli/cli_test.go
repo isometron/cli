@@ -19,7 +19,7 @@ func TestVersionCommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %q)", code, errb.String())
 	}
-	if got, want := out.String(), "isometron dev (spec v0.1)\n"; got != want {
+	if got, want := out.String(), "isometron dev (spec v0.2)\n"; got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
 }
@@ -85,7 +85,7 @@ func TestRunChecksLlamaBenchBeforeDownloading(t *testing.T) {
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
-	if !strings.Contains(errb.String(), "llama-bench not found") || !strings.Contains(errb.String(), "b13041") {
+	if !strings.Contains(errb.String(), "llama-bench not found") || !strings.Contains(errb.String(), "llama.cpp v1.2.0 (build b13368)") {
 		t.Errorf("stderr should say llama-bench is missing and name the pinned build: %q", errb.String())
 	}
 	if all := strings.ToLower(out.String() + errb.String()); strings.Contains(all, "downloading") {

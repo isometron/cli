@@ -2,7 +2,7 @@
 
 Comparable, version-pinned benchmarks for local LLMs.
 
-> **Status: early.** v0.3.1 is the current release; expect rough edges. It implements [spec v0.1](https://github.com/isometron/methodology/blob/main/spec-v0.1.md).
+> **Status: early.** v0.4.0 is the current release; expect rough edges. It implements [spec v0.2](https://github.com/isometron/methodology/blob/main/spec-v0.2.md) (final, 30 December 2026). v0.3.1 and earlier implement [spec v0.1](https://github.com/isometron/methodology/blob/main/spec-v0.1.md).
 
 ## What it does
 
@@ -10,6 +10,7 @@ Isometron measures how fast LLMs run on your own hardware, in a way that can be 
 
 - **Wraps existing runtimes** (llama.cpp first) instead of reinventing them.
 - **Measures at realistic context depths** (0, 8K, 32K tokens), not just on an empty prompt.
+- **Measures sustained speed:** 10 minutes of writing, to show whether the machine slows as it heats.
 - **Records everything that changes speed:** runtime build, backend, driver, flash attention, KV-cache type, batch sizes, offloaded layers.
 - **Warns loudly** about CPU fallback and unstable runs.
 - **Writes an open JSON result file** with the raw runtime log.
@@ -22,7 +23,7 @@ Download the archive for your machine from the [releases page](https://github.co
 
 ```sh
 # macOS (Apple Silicon); for Linux use linux_amd64 or linux_arm64
-VERSION=0.3.1
+VERSION=0.4.0
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_darwin_arm64.tar.gz
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
 shasum -a 256 --ignore-missing -c checksums.txt
@@ -38,15 +39,26 @@ xattr -d com.apple.quarantine isometron
 
 ## Run the benchmark
 
-You need llama.cpp's `llama-bench`, build b13041 ([releases](https://github.com/ggml-org/llama.cpp/releases/tag/b13041)). Then:
+You need llama.cpp's `llama-bench` from llama.cpp v1.2.0, build b13368 ([releases](https://github.com/ggml-org/llama.cpp/releases/tag/b13368)). Then:
 
 ```sh
 ./isometron run --llama-bench /path/to/llama-bench
 ```
 
-It picks the standard models that fit your machine, downloads them (checked by SHA-256), runs each at depths 0, 8K and 32K, and writes one JSON result file per model to `isometron-results/`. `./isometron run -h` lists the options. If you're signed in (see "Sign in"), it offers to submit the new results when it's done (default no); `--submit` submits them without asking, for scripts.
+It picks the standard models that fit your machine (and names the ones it leaves out for memory), downloads them (checked by SHA-256), runs the sustained test, then runs each model at depths 0, 8K and 32K, and writes one JSON result file per model, plus one for the sustained test, to `isometron-results/`. `./isometron run -h` lists the options. If you're signed in (see "Sign in"), it offers to submit the new results when it's done (default no); `--submit` submits them without asking, for scripts.
 
 Before it starts, it checks for other model servers (llama-server, Ollama, LM Studio, vLLM). A running server holds memory and competes for memory bandwidth, so the CLI warns and asks whether to continue; scripts and `--yes` continue, and the warning is repeated at the end of the run. For Ollama and LM Studio it first asks the app's local API whether a model is loaded: an app that's open with no model loaded is only mentioned in one line, and the run goes on.
+
+### What spec v0.2 changes
+
+- **7 repeats** per measurement instead of 5. The first 2 are warm-up: they're kept in the result file but left out of the median and standard deviation.
+- **A 60-second pause before each depth** of each model, so every measurement starts from the same rested state (a fanless laptop runs noticeably slower straight after load).
+- **A 10-minute sustained test** first, with qwen3-4b: it reports the speed in the last minute and how much it dropped from the first minute, and prints a progress line about once a minute. Skip it with `--no-sustained`.
+- **"did not fit (predicted)":** a depth whose published memory need (plus 10%) is more than your machine's usable memory isn't attempted; the result records both figures. Before, a Raspberry Pi spent about two hours at 32K before the system stopped the run.
+- **Threads are capped** at the CPUs the process may use, when that is fewer than llama.cpp's default (the host's physical cores), as in a container with a small CPU quota (common on rented GPUs); the run prints a `Threads:` line when it does. Other machines keep llama.cpp's default.
+- A measurement that **slowed during measurement** (the machine slowed as it heated) is noted under the summary; it's still compared.
+
+**How long it takes**, measured with llama.cpp v1.2.0: each model took about 4–5 minutes on an A100 and on an RTX 5060 Ti, including its three 60-second pauses. On an M4 MacBook Air (fanless), qwen3-4b took about 26 minutes, 20 of them at 32K, and qwen3.5-9b about 14 minutes. Add 11 minutes for the sustained test and its pause.
 
 To use model files you already have, pass `--models-dir FOLDER` (or set `ISOMETRON_MODELS_DIR`). Each file is checked by SHA-256 before use (once; the result is remembered), a file that doesn't match is never used, and a folder that doesn't exist stops the run.
 
@@ -80,7 +92,7 @@ Each file is published at once, waits for the maintainer's review (for example, 
 `scripts/rented-gpu.sh` sets up and runs everything on a rented Linux x86-64 GPU machine (RunPod, Vast.ai, or similar) whose NVIDIA driver supports CUDA 12.8 or newer. On the machine:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/isometron/cli/v0.3.1/scripts/rented-gpu.sh
+curl -fsSLO https://raw.githubusercontent.com/isometron/cli/v0.4.0/scripts/rented-gpu.sh
 chmod +x rented-gpu.sh
 tmux new -s bench          # so a dropped SSH connection doesn't stop the run
 ./rented-gpu.sh            # or: ./rented-gpu.sh --models qwen3-4b
@@ -93,21 +105,21 @@ It downloads llama.cpp's pinned CUDA build and the isometron release (checked ag
 Tested on a Raspberry Pi 5 (8 GB) with 64-bit Raspberry Pi OS (Debian 13). A 32-bit OS won't work. llama.cpp's Ubuntu arm64 build runs as is on Raspberry Pi OS, so there's nothing to compile:
 
 ```sh
-VERSION=0.3.1
+VERSION=0.4.0
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_linux_arm64.tar.gz
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
 sha256sum --ignore-missing -c checksums.txt
 tar xzf isometron_${VERSION}_linux_arm64.tar.gz
 
-curl -LO https://github.com/ggml-org/llama.cpp/releases/download/b13041/llama-b13041-bin-ubuntu-arm64.tar.gz
-tar xzf llama-b13041-bin-ubuntu-arm64.tar.gz
+curl -LO https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-arm64.tar.gz
+tar xzf llama-b13368-bin-ubuntu-arm64.tar.gz
 
 # nohup keeps it running if your SSH connection drops; follow along with: tail -f run.log
-LD_LIBRARY_PATH=$PWD/llama-b13041 nohup ./isometron run --yes \
-  --llama-bench $PWD/llama-b13041/llama-bench --models qwen3-4b > run.log 2>&1 &
+LD_LIBRARY_PATH=$PWD/llama-b13368 nohup ./isometron run --yes \
+  --llama-bench $PWD/llama-b13368/llama-bench --models qwen3-4b > run.log 2>&1 &
 ```
 
-It runs on the CPU, so it's slow: on a Pi 5, qwen3-4b takes about 5 minutes at depth 0 and 35 minutes at 8K. At 32K, the context needs more memory than 8 GB, so Linux stops llama-bench and the result records that depth as did not fit.
+It runs on the CPU, so it's slow. Under spec v0.1 (5 repeats), qwen3-4b took about 5 minutes at depth 0 and 35 minutes at 8K on a Pi 5; v0.2's 7 repeats make that roughly 7 and 50 minutes (estimated, not yet measured), plus the sustained test and the pauses. At 32K the model needs more memory than an 8 GB Pi can give it, so the CLI records that depth as "did not fit (predicted)" without attempting it.
 
 ## Build from source
 

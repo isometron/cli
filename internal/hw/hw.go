@@ -24,6 +24,10 @@ type Machine struct {
 	CUDAVersion string
 	RAMBytes    int64
 	GPUs        []GPU
+	// CPULimit caps llama.cpp's threads (see CPULimit): the CPUs this process
+	// may use, when fewer than the machine has; 0 for no cap. Not recorded in
+	// result files (the threads actually used are).
+	CPULimit int
 }
 
 const gib = 1 << 30

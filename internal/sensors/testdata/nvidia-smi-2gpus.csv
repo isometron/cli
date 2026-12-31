@@ -1,0 +1,3 @@
+power.draw [W], temperature.gpu, clocks_throttle_reasons.active
+287.41 W, 64, 0x0000000000000000
+[N/A], 41, 0x0000000000000004

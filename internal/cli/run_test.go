@@ -48,7 +48,7 @@ func TestRunWarnsAndContinuesOnUnpinnedBuild(t *testing.T) {
 	var out, errb bytes.Buffer
 	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 12359)}, &out, &errb)
 	all := out.String() + errb.String()
-	for _, want := range []string{"WARNING: this is llama.cpp b12359; spec v0.1 flagship results use b13041.", "releases/tag/b13041", "Continuing with llama.cpp b12359", "downloading"} {
+	for _, want := range []string{"WARNING: this is llama.cpp b12359; spec v0.2 flagship results use llama.cpp v1.2.0 (build b13368).", "releases/tag/b13368", "Continuing with llama.cpp b12359", "downloading"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("output lacks %q:\n%s", want, all)
 		}
@@ -58,7 +58,7 @@ func TestRunWarnsAndContinuesOnUnpinnedBuild(t *testing.T) {
 func TestRunAcceptsPinnedBuild(t *testing.T) {
 	noNetwork(t)
 	var out, errb bytes.Buffer
-	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	if all := out.String() + errb.String(); strings.Contains(all, "WARNING") {
 		t.Errorf("pinned build should not warn:\n%s", all)
 	}
@@ -72,7 +72,7 @@ func fakeReleases(t *testing.T) *atomic.Int32 {
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if strings.HasSuffix(r.URL.Path, "metadata.json") {
-			fmt.Fprint(w, `{"cli_version":"0.2.0","spec_version":"0.2"}`)
+			fmt.Fprint(w, `{"cli_version":"0.2.0","spec_version":"0.3"}`)
 			return
 		}
 		fmt.Fprintf(w, `{"tag_name":"v0.2.0","html_url":"https://github.com/isometron/cli/releases/tag/v0.2.0","assets":[{"name":"metadata.json","browser_download_url":"%s/metadata.json"}]}`, srv.URL)
@@ -96,7 +96,7 @@ func TestUpdateNotice(t *testing.T) {
 	for _, want := range []string{
 		"This CLI is out of date: you have v0.1.0, and v0.2.0 is available.",
 		"Download: https://github.com/isometron/cli/releases/tag/v0.2.0",
-		"The new version uses spec v0.2. Results from v0.1 won't be compared with v0.2 results.",
+		"The new version uses spec v0.3. Results from v0.2 won't be compared with v0.3 results.",
 		"Continuing (non-interactive).",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -139,9 +139,38 @@ func TestProgressLines(t *testing.T) {
 	if got, want := progressLine("qwen3-4b", 8192, dnf, at, 3*time.Second), "qwen3-4b: depth 8K did not fit (out of memory)"; got != want {
 		t.Errorf("did not fit = %q, want %q", got, want)
 	}
+	predicted := &bench.DepthResult{Depth: 32768, Status: "did_not_fit", Reason: "predicted not to fit", Predicted: true, NeedMiB: 7762, UsableMiB: 6144}
+	if got, want := progressLine("qwen3-4b", 32768, predicted, at, 0), "qwen3-4b: depth 32K didn't fit (predicted: needs ~8.1 GB, ~6.4 GB usable); not attempted"; got != want {
+		t.Errorf("predicted = %q, want %q", got, want)
+	}
 	failed := &bench.DepthResult{Depth: 0, Status: "error", Reason: "llama-bench exited with status 3"}
 	if got, want := progressLine("qwen3-4b", 0, failed, at, 3*time.Second), "qwen3-4b: depth 0 error: llama-bench exited with status 3"; got != want {
 		t.Errorf("error = %q, want %q", got, want)
+	}
+}
+
+// The time estimate matches v0.2's measured runs: 32K alone took 20 min on
+// an M4 MacBook Air, while on fast GPUs it isn't the longest (an A100's depth
+// 0, with the first load, took 1m14s and 32K 22s), so only laptops are named.
+func TestBenchmarkingLine(t *testing.T) {
+	want := "qwen3-4b: benchmarking at depths 0, 8K, 32K. On laptops 32K takes the longest (20 minutes or more)."
+	if got := benchmarkingLine("qwen3-4b"); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// About once a minute during the 10-minute sustained test: a plain line (no
+// carriage return), fine in scripts too.
+func TestSustainedProgressLine(t *testing.T) {
+	want := "Sustained test: 3 of 10 minutes, 31.6 t/s in the last minute"
+	if got := sustainedProgressLine(3, 10*time.Minute, 31.62); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestCoolingLine(t *testing.T) {
+	if got, want := coolingLine("qwen3-4b", 8192, 60*time.Second), "qwen3-4b: cooling down (60 s) before depth 8K"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
@@ -185,7 +214,7 @@ func TestRunNotesRepeatCPUFallback(t *testing.T) {
 	got := runNotes("qwen3-4b", []string{"cpu_fallback"}, []string{"unstable"})
 	want := []string{
 		"qwen3-4b: did not run fully on the GPU (flagged cpu_fallback; it won't be compared)",
-		"qwen3-4b: unstable (a metric varied by more than 10% across the 5 runs; close other apps and run again)",
+		"qwen3-4b: unstable (a metric varied by more than 10% across repeats 3-7; close other apps and run again)",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("runNotes = %q, want %q", got, want)
@@ -207,7 +236,7 @@ func TestRunWarnsAboutOtherServersAndContinuesInScripts(t *testing.T) {
 		noNetwork(t)
 		withProcesses(t, "/usr/local/bin/ollama serve", nil)
 		var out, errb bytes.Buffer
-		args := append([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, extra...)
+		args := append([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, extra...)
 		Main(args, &out, &errb)
 		all := out.String() + errb.String()
 		for _, want := range []string{"WARNING: another model server is running: Ollama", "Continuing with Ollama running.", "downloading"} {
@@ -226,7 +255,7 @@ func TestRunStopsAtOtherServerWhenUserSaysNo(t *testing.T) {
 	stdin = strings.NewReader("n\n")
 	defer func() { stdin = strings.NewReader("") }()
 	var out, errb bytes.Buffer
-	code := Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	code := Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
@@ -242,7 +271,7 @@ func TestProcessListFailureIsIgnored(t *testing.T) {
 	noNetwork(t)
 	withProcesses(t, "", errors.New("ps: not found"))
 	var out, errb bytes.Buffer
-	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	all := out.String() + errb.String()
 	if strings.Contains(all, "another model server") || !strings.Contains(all, "downloading") {
 		t.Errorf("a failed process list should be silent and the run should continue:\n%s", all)
@@ -396,7 +425,7 @@ func TestIdleOllamaIsLoggedNotWarned(t *testing.T) {
 	defer func() { isInteractive = func() bool { return false } }()
 	stdin = strings.NewReader("") // a prompt would read EOF and stop the run
 	var out, errb bytes.Buffer
-	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	all := out.String() + errb.String()
 	if !strings.Contains(all, "Ollama is running with no model loaded, so it won't affect the results.") {
 		t.Errorf("no note:\n%s", all)
@@ -415,7 +444,7 @@ func TestLoadedOllamaStillWarns(t *testing.T) {
 	withProcesses(t, "/usr/local/bin/ollama serve", nil)
 	withServing(t, map[string]procs.State{"Ollama": procs.IsServing})
 	var out, errb bytes.Buffer
-	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	if !strings.Contains(out.String(), "WARNING: another model server is running: Ollama") {
 		t.Errorf("no warning:\n%s", out.String())
 	}
@@ -426,8 +455,107 @@ func TestUnknownLMStudioWarnsWithNote(t *testing.T) {
 	withProcesses(t, "/Applications/LM Studio.app/Contents/MacOS/LM Studio", nil)
 	withServing(t, map[string]procs.State{"LM Studio": procs.Unknown})
 	var out, errb bytes.Buffer
-	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13041)}, &out, &errb)
+	Main([]string{"run", "--models", "qwen3-4b", "--no-update-check", "--llama-bench", fakeLlamaBench(t, 13368)}, &out, &errb)
 	if !strings.Contains(out.String(), "(LM Studio is open; if a model is loaded it uses memory)") {
 		t.Errorf("no LM Studio note:\n%s", out.String())
+	}
+}
+
+// Review focus 5: what the log didn't say is reported under the summary.
+func TestNotRecordedNotes(t *testing.T) {
+	model := 2680.0
+	obs := &bench.Observed{Backend: "Metal", LayersUnknown: true}
+	results := []bench.DepthResult{
+		{Depth: 0, Status: "ok", Memory: &bench.Memory{ModelMiB: &model}},
+		{Depth: 8192, Status: "did_not_fit", Reason: "out of memory", Memory: &bench.Memory{}},
+	}
+	got := notRecordedNotes("qwen3-4b", obs, results)
+	want := []string{
+		"qwen3-4b: llama.cpp's log didn't say how many layers ran on the GPU, so that wasn't recorded",
+		"qwen3-4b: llama.cpp's log didn't show the context cache and working buffers at depth 0, so they weren't recorded",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("notes = %q\nwant %q", got, want)
+	}
+	if got := notRecordedNotes("qwen3-4b", &bench.Observed{Backend: "Metal"}, nil); len(got) != 0 {
+		t.Errorf("all recorded: %q", got)
+	}
+}
+
+// Spec v0.2 section 10: "slowed during measurement" is a note (compared as
+// normal), shown once per model with every depth where it applies.
+func TestSlowedNote(t *testing.T) {
+	steady := &bench.Metric{SamplesTPS: []float64{35, 36, 36.3, 36.2, 36.4, 36.3, 36.3}}
+	slowed := &bench.Metric{SamplesTPS: []float64{35, 36, 36.3, 36.2, 36.0, 34.0, 33.0}}
+	results := []bench.DepthResult{
+		{Depth: 0, Status: "ok", PP: steady, TG: steady},
+		{Depth: 8192, Status: "ok", PP: slowed, TG: steady},
+		{Depth: 32768, Status: "ok", PP: steady, TG: slowed},
+	}
+	want := "qwen3-4b: slowed during measurement at 8K and 32K (the machine slowed as it heated; the result is still compared)"
+	if got := slowedNote("qwen3-4b", results); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if got := slowedNote("qwen3-4b", results[:1]); got != "" {
+		t.Errorf("no slowed depth: got %q", got)
+	}
+}
+
+// The note appears under the summary of a real run, prefixed "Note:".
+func TestRunPrintsSlowedNote(t *testing.T) {
+	noNetwork(t)
+	m4Machine(t)
+	fakeModel(t)
+	const settings = `"backends":"MTL,BLAS","n_batch":2048,"n_ubatch":512,"n_threads":4,"type_k":"f16","type_v":"f16","split_mode":"layer"`
+	bin := benchScript(t, `echo '[{"n_prompt":512,"n_gen":0,`+settings+`,"samples_ts":[300,310,316,317,316,318,317]},{"n_prompt":0,"n_gen":128,`+settings+`,"samples_ts":[35,36,36.3,36.2,36.0,34.0,33.0]}]'
+echo "load_tensors: offloaded 37/37 layers to GPU" >&2; echo "llama_context: flash_attn = enabled" >&2
+`)
+	var stdout, errb bytes.Buffer
+	if code := Main([]string{"run", "--yes", "--no-sustained", "--models", "qwen3-4b", "--out", t.TempDir(), "--no-update-check", "--llama-bench", bin}, &stdout, &errb); code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, stdout.String(), errb.String())
+	}
+	want := "\nNote: qwen3-4b: slowed during measurement at 0, 8K and 32K (the machine slowed as it heated; the result is still compared)\n"
+	if !strings.Contains(stdout.String(), want) {
+		t.Errorf("output lacks %q:\n%s", want, stdout.String())
+	}
+}
+
+// Models left out of the default run because they need more memory are
+// named before benchmarking (the 16 GB Mac: 12 GiB usable). Not with
+// --models, which asks about each requested model that doesn't fit.
+func TestDefaultRunNamesModelsThatDontFit(t *testing.T) {
+	m4Machine(t)
+	machine, _ := detectMachine()
+	var out strings.Builder
+	models, _, err := selectModels(runOptions{}, machine, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, m := range models {
+		ids = append(ids, m.ID)
+	}
+	if !slices.Equal(ids, []string{"qwen3-4b", "qwen3.5-9b"}) {
+		t.Errorf("models = %v", ids)
+	}
+	want := "Not running gpt-oss-20b, qwen3.8-27b, gemma4-26b-a4b and gpt-oss-120b: they need more memory than this machine has (12.9 GB usable).\n"
+	if out.String() != want {
+		t.Errorf("output = %q\nwant     %q", out.String(), want)
+	}
+
+	// Usable memory not detected (0): say so, not "0.0 GB usable".
+	got0 := notRunningLine([]string{"qwen3-4b", "gpt-oss-120b"}, 0)
+	if want := "Not running qwen3-4b and gpt-oss-120b: this machine's memory couldn't be detected. Choose models with --models."; got0 != want {
+		t.Errorf("usable 0: got %q, want %q", got0, want)
+	}
+
+	// One model left out reads in the singular; with --models, the line isn't printed.
+	got := notRunningLine([]string{"gpt-oss-120b"}, 16<<30)
+	if want := "Not running gpt-oss-120b: it needs more memory than this machine has (17.2 GB usable)."; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	out.Reset()
+	if _, _, err := selectModels(runOptions{models: "qwen3-4b", yes: true}, machine, &out); err != nil || strings.Contains(out.String(), "Not running") {
+		t.Errorf("--models qwen3-4b: err %v, output %q", err, out.String())
 	}
 }

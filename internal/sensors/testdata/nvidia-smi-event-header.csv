@@ -1,0 +1,2 @@
+power.draw [W], temperature.gpu, clocks_event_reasons.active
+61.27 W, 35, 0x0000000000000001

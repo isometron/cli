@@ -1,7 +1,7 @@
 package bench
 
-// Log lines this package relies on, confirmed against llama.cpp build b13041
-// (official macOS arm64 binary) on an Apple M4 with `-v`:
+// Log lines this package relies on, confirmed with `-v` against llama.cpp
+// v1.2.0 (b13368) on Metal (Apple M4) and CUDA (A100, RTX 5060 Ti):
 //
 //	load_tensors: offloaded 37/37 layers to GPU
 //	llama_context: flash_attn            = enabled
@@ -22,19 +22,24 @@ import (
 	"github.com/isometron/cli/internal/spec"
 )
 
-// Metric is one measured speed: median and sample standard deviation of the
-// samples, in tokens per second.
+// Metric is one measured speed in tokens per second: every repeat in
+// SamplesTPS, and the median and sample standard deviation of the repeats
+// after the warm-up (spec v0.2 section 4: repeats 3-7 of 7).
 type Metric struct {
 	MedianTPS  float64
 	StddevTPS  float64
 	SamplesTPS []float64
 }
 
-// Observed are the settings the runtime actually used.
+// Observed are the settings the runtime actually used. LayersUnknown and
+// FlashAttentionUnknown are set when the log had no line for them (a
+// changed llama.cpp): those settings are then not recorded.
 type Observed struct {
 	Backend                      string
 	LayersOffloaded, LayersTotal int
+	LayersUnknown                bool
 	FlashAttention               bool
+	FlashAttentionUnknown        bool
 	TypeK, TypeV                 string
 	Batch, UBatch, Threads       int
 	SplitMode                    string
@@ -65,8 +70,14 @@ func ParseBenchJSON(stdout []byte) (pp, tg Metric, settings Observed, err error)
 	for _, e := range entries {
 		switch {
 		case e.NPrompt == spec.PromptTokens && e.NGen == 0:
+			if len(e.SamplesTS) != spec.Repetitions {
+				return Metric{}, Metric{}, Observed{}, sampleCountError("prompt processing", len(e.SamplesTS))
+			}
 			pp, havePP = metric(e.SamplesTS), true
 		case e.NPrompt == 0 && e.NGen == spec.GenTokens:
+			if len(e.SamplesTS) != spec.Repetitions {
+				return Metric{}, Metric{}, Observed{}, sampleCountError("generation", len(e.SamplesTS))
+			}
 			tg, haveTG = metric(e.SamplesTS), true
 		default:
 			continue
@@ -82,8 +93,26 @@ func ParseBenchJSON(stdout []byte) (pp, tg Metric, settings Observed, err error)
 	return pp, tg, settings, nil
 }
 
-func metric(samples []float64) Metric {
-	return Metric{MedianTPS: Median(samples), StddevTPS: SampleStddev(samples), SamplesTPS: samples}
+func metric(samples []float64) Metric { return NewMetric(samples) }
+
+// NewMetric keeps every sample and computes the median and standard
+// deviation over Kept(samples).
+func NewMetric(samples []float64) Metric {
+	kept := Kept(samples)
+	return Metric{MedianTPS: Median(kept), StddevTPS: SampleStddev(kept), SamplesTPS: samples}
+}
+
+// KeptFrom is the first repeat (counting from 1) that counts towards the
+// median and standard deviation.
+const KeptFrom = spec.WarmupRepeats + 1
+
+// Kept returns the repeats after the warm-up. A run with no more repeats than
+// the warm-up (not the standard -r 7) keeps them all rather than none.
+func Kept(samples []float64) []float64 {
+	if len(samples) <= spec.WarmupRepeats {
+		return samples
+	}
+	return samples[spec.WarmupRepeats:]
 }
 
 // normalizeBackend turns llama-bench's backend list (e.g. "MTL,BLAS") into
@@ -109,18 +138,38 @@ func normalizeBackend(backends string) string {
 var (
 	offloadedRe = regexp.MustCompile(`offloaded (\d+)/(\d+) layers to GPU`)
 	flashAttnRe = regexp.MustCompile(`flash_attn\s*=\s*(\w+)`)
+	// A build that resolves "auto" says what it chose.
+	flashAttnResolvedRe = regexp.MustCompile(`Flash Attention was auto, set to (\w+)`)
 )
+
+// sampleCountError: llama-bench didn't return the spec's repetitions, so the
+// depth is an error rather than a median of the wrong number of runs.
+func sampleCountError(what string, n int) error {
+	return fmt.Errorf("llama-bench returned %d %s results, expected %d", n, what, spec.Repetitions)
+}
 
 // ParseLog reads the layers actually offloaded and whether flash attention
 // was actually enabled from llama-bench's verbose log.
 func ParseLog(stderr string) Observed {
-	var o Observed
+	o := Observed{LayersUnknown: true, FlashAttentionUnknown: true}
 	if m := offloadedRe.FindStringSubmatch(stderr); m != nil {
 		o.LayersOffloaded, _ = strconv.Atoi(m[1])
 		o.LayersTotal, _ = strconv.Atoi(m[2])
+		o.LayersUnknown = false
 	}
-	if m := flashAttnRe.FindStringSubmatch(stderr); m != nil {
-		o.FlashAttention = m[1] == "enabled" || m[1] == "1" || m[1] == "true"
+	value := ""
+	if m := flashAttnResolvedRe.FindStringSubmatch(stderr); m != nil {
+		value = m[1]
+	} else if m := flashAttnRe.FindStringSubmatch(stderr); m != nil {
+		value = m[1]
+	}
+	// Only a value we recognise is recorded; anything else (such as "auto")
+	// stays unknown, so the file says "not recorded" rather than a wrong "off".
+	switch strings.ToLower(value) {
+	case "enabled", "on", "1", "true":
+		o.FlashAttention, o.FlashAttentionUnknown = true, false
+	case "disabled", "off", "0", "false":
+		o.FlashAttention, o.FlashAttentionUnknown = false, false
 	}
 	return o
 }

@@ -1,8 +1,9 @@
 {
-  "schema_version": "0.1",
-  "spec_version": "0.1",
+  "schema_version": "0.2",
+  "spec_version": "0.2",
   "cli_version": "dev",
   "measured_at": "2026-12-06T20:01:02Z",
+  "kind": "model",
   "hardware": {
     "os_family": "linux",
     "cpu": "unknown arm64 CPU",
@@ -39,10 +40,22 @@
     {
       "depth": 0,
       "status": "error",
-      "reason": "llama-bench exited with status 1"
+      "reason": "llama-bench exited with status 1",
+      "sensors_before": null,
+      "sensors_after": null,
+      "memory": {
+        "model_mib": null,
+        "context_cache_mib": null,
+        "working_buffers_mib": null,
+        "total_mib": null
+      }
     }
   ],
   "flags": [],
   "warnings": [],
-  "raw_log": ""
+  "raw_log": "",
+  "log_omitted": {
+    "create_tensor": 0,
+    "llama_graph_n_input_tensors": 0
+  }
 }
