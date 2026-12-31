@@ -58,7 +58,7 @@ Before it starts, it checks for other model servers (llama-server, Ollama, LM St
 - **Threads are capped** at the CPUs the process may use, in a container whose CPU quota is smaller than the host (common on rented GPUs); the run prints a `Threads:` line when it does. Other machines keep llama.cpp's default.
 - A measurement that **slowed during measurement** (the machine slowed as it heated) is noted under the summary; it's still compared.
 
-**How long it takes**, measured with llama.cpp v1.2.0: each model took about 4–5 minutes on an A100 and on an RTX 5060 Ti. On an M4 MacBook Air (fanless), qwen3-4b took about 26 minutes, 20 of them at 32K, and qwen3.5-9b about 14 minutes. Add 11 minutes for the sustained test and its pause.
+**How long it takes**, measured with llama.cpp v1.2.0: each model took about 4–5 minutes on an A100 and on an RTX 5060 Ti, including its three 60-second pauses. On an M4 MacBook Air (fanless), qwen3-4b took about 26 minutes, 20 of them at 32K, and qwen3.5-9b about 14 minutes. Add 11 minutes for the sustained test and its pause.
 
 To use model files you already have, pass `--models-dir FOLDER` (or set `ISOMETRON_MODELS_DIR`). Each file is checked by SHA-256 before use (once; the result is remembered), a file that doesn't match is never used, and a folder that doesn't exist stops the run.
 
