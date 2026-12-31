@@ -103,7 +103,7 @@ if [ -n "${ISOMETRON_SOURCE_ONLY:-}" ]; then
 	return 0 2>/dev/null || exit 0
 fi
 
-ISOMETRON_VERSION="v0.4.0"
+ISOMETRON_VERSION="v0.4.1"
 MODELS=""
 
 usage() {

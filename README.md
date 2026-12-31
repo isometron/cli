@@ -2,7 +2,7 @@
 
 Comparable, version-pinned benchmarks for local LLMs.
 
-> **Status: early.** v0.4.0 is the current release; expect rough edges. It implements [spec v0.2](https://github.com/isometron/methodology/blob/main/spec-v0.2.md) (final, 30 December 2026). v0.3.1 and earlier implement [spec v0.1](https://github.com/isometron/methodology/blob/main/spec-v0.1.md).
+> **Status: early.** v0.4.1 is the current release; expect rough edges. It implements [spec v0.2](https://github.com/isometron/methodology/blob/main/spec-v0.2.md) (final, 30 December 2026). v0.3.1 and earlier implement [spec v0.1](https://github.com/isometron/methodology/blob/main/spec-v0.1.md).
 
 ## What it does
 
@@ -23,7 +23,7 @@ Download the archive for your machine from the [releases page](https://github.co
 
 ```sh
 # macOS (Apple Silicon); for Linux use linux_amd64 or linux_arm64
-VERSION=0.4.0
+VERSION=0.4.1
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_darwin_arm64.tar.gz
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
 shasum -a 256 --ignore-missing -c checksums.txt
@@ -56,6 +56,7 @@ Before it starts, it checks for other model servers (llama-server, Ollama, LM St
 - **A 10-minute sustained test** first, with qwen3-4b: it reports the speed in the last minute and how much it dropped from the first minute, and prints a progress line about once a minute. Skip it with `--no-sustained`.
 - **"did not fit (predicted)":** a depth whose published memory need (plus 10%) is more than your machine's usable memory isn't attempted; the result records both figures. Before, a Raspberry Pi spent about two hours at 32K before the system stopped the run.
 - **Threads are capped** at the CPUs the process may use, when that is fewer than llama.cpp's default (the host's physical cores), as in a container with a small CPU quota (common on rented GPUs); the run prints a `Threads:` line when it does. Other machines keep llama.cpp's default.
+  In a container, the limit is the smallest CPU quota along the process's cgroup path (cgroup v2 or v1), so a quota set on a parent cgroup counts too.
 - A measurement that **slowed during measurement** (the machine slowed as it heated) is noted under the summary; it's still compared.
 
 **How long it takes**, measured with llama.cpp v1.2.0: each model took about 4–5 minutes on an A100 and on an RTX 5060 Ti, including its three 60-second pauses. On an M4 MacBook Air (fanless), qwen3-4b took about 26 minutes, 20 of them at 32K, and qwen3.5-9b about 14 minutes. Add 11 minutes for the sustained test and its pause.
@@ -92,20 +93,20 @@ Each file is published at once, waits for the maintainer's review (for example, 
 `scripts/rented-gpu.sh` sets up and runs everything on a rented Linux x86-64 GPU machine (RunPod, Vast.ai, or similar) whose NVIDIA driver supports CUDA 12.8 or newer. On the machine:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/isometron/cli/v0.4.0/scripts/rented-gpu.sh
+curl -fsSLO https://raw.githubusercontent.com/isometron/cli/v0.4.1/scripts/rented-gpu.sh
 chmod +x rented-gpu.sh
 tmux new -s bench          # so a dropped SSH connection doesn't stop the run
 ./rented-gpu.sh            # or: ./rented-gpu.sh --models qwen3-4b
 ```
 
-It downloads llama.cpp's pinned CUDA build and the isometron release (checked against `checksums.txt`), saves a record of the host (GPU, driver, PCIe link, power limits, CPU, memory) next to the results, runs the benchmark, and prints the `scp` command to copy the results home. Running it again skips what is already done. When you're finished, terminate the machine: stopped machines still bill for disk.
+It downloads llama.cpp's pinned CUDA build and the isometron release (checked against `checksums.txt`), saves a record of the host (GPU, driver, PCIe link, power limits, CPU, memory, and the container's CPU and memory limits) next to the results, runs the benchmark, and prints the `scp` command to copy the results home. Running it again skips what is already done. When you're finished, terminate the machine: stopped machines still bill for disk.
 
 ## Run on a Raspberry Pi
 
 Tested on a Raspberry Pi 5 (8 GB) with 64-bit Raspberry Pi OS (Debian 13). A 32-bit OS won't work. llama.cpp's Ubuntu arm64 build runs as is on Raspberry Pi OS, so there's nothing to compile:
 
 ```sh
-VERSION=0.4.0
+VERSION=0.4.1
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/isometron_${VERSION}_linux_arm64.tar.gz
 curl -LO https://github.com/isometron/cli/releases/download/v$VERSION/checksums.txt
 sha256sum --ignore-missing -c checksums.txt
