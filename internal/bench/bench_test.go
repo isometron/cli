@@ -615,3 +615,27 @@ func TestRunModelPassesThreadCap(t *testing.T) {
 		t.Errorf("-t 13 in %d of 3 commands:\n%s", n, calls)
 	}
 }
+
+// Ctrl-C while llama-bench runs kills it; the depth gets no result (no
+// "llama-bench crashed (signal: killed)" line before "interrupted"), and
+// RunModel returns the context's error.
+func TestInterruptDuringDepthReportsNoResult(t *testing.T) {
+	bin := fakeBench(t, fakeHelp+`exec sleep 5`)
+	ctx, cancel := context.WithCancel(context.Background())
+	var done []DepthResult
+	opt := Options{Progress: func(depth int, d *DepthResult) {
+		if d == nil {
+			time.AfterFunc(200*time.Millisecond, cancel)
+			return
+		}
+		done = append(done, *d)
+	}}
+	start := time.Now()
+	results, _, _, err := RunModel(ctx, bin, "/m.gguf", 262144, opt)
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 4*time.Second {
+		t.Errorf("err = %v after %s, want context.Canceled promptly", err, time.Since(start))
+	}
+	if len(done) != 0 || len(results) != 0 {
+		t.Errorf("reported %+v (results %+v), want nothing for the interrupted depth", done, results)
+	}
+}

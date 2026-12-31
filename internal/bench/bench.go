@@ -178,7 +178,12 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		runErr := cmd.Run()
 		raw.Write(stderr.Bytes())
-		if opt.Sensors != nil && ctx.Err() == nil {
+		if err := ctx.Err(); err != nil {
+			// Ctrl-C killed llama-bench: the interruption is the only message,
+			// not a "crashed (signal: killed)" result for this depth.
+			return nil, nil, raw.String(), err
+		}
+		if opt.Sensors != nil {
 			after = opt.Sensors(ctx)
 		}
 		mem := ParseMemory(stderr.String())
@@ -194,9 +199,9 @@ func RunModel(ctx context.Context, benchPath, modelPath string, maxContext int, 
 		case runErr != nil && IsOutOfMemory(stderr.String()):
 			report(DepthResult{Depth: depth, Status: "did_not_fit", Reason: "out of memory"})
 			continue
-		case runErr != nil && ctx.Err() == nil && killedBySignalKill(exitErr):
+		case runErr != nil && killedBySignalKill(exitErr):
 			// No message from llama.cpp: the system killed it for using too
-			// much memory. (Ctrl-C also kills it, but cancels ctx first.)
+			// much memory. (Ctrl-C also kills it, but returned above.)
 			report(DepthResult{Depth: depth, Status: "did_not_fit", Reason: "out of memory (killed by the system)"})
 			continue
 		case runErr != nil:
