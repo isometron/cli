@@ -109,6 +109,9 @@ func TestSustainedRunsFirst(t *testing.T) {
 	if !strings.Contains(all, "Sustained writing speed: 36.5 t/s after") {
 		t.Errorf("no sustained line in the summary:\n%s", all)
 	}
+	if strings.Contains(all, "failed") {
+		t.Errorf("a successful sustained test reads as failed:\n%s", all)
+	}
 	var names []string
 	entries, _ := os.ReadDir(out)
 	for _, e := range entries {

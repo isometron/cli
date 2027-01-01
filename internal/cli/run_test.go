@@ -605,6 +605,14 @@ esac
 	if !strings.Contains(errb.String(), want) {
 		t.Errorf("stderr lacks\n%q\nstdout+stderr:\n%s", want, all)
 	}
+	// The summary repeats it, so it isn't lost in a long run's scrollback:
+	// after the table, before "Results saved to".
+	so := stdout.String()
+	line := "\nSustained test: failed after 9 minutes 12 seconds (no result saved).\n"
+	table, at, saved := strings.Index(so, "qwen3-4b: done in"), strings.Index(so, line), strings.Index(so, "Results saved to")
+	if at < 0 || at < table || saved < at || strings.Count(so, "Sustained test: failed") != 1 {
+		t.Errorf("want %q once under the summary:\n%s", line, so)
+	}
 	entries, _ := os.ReadDir(out)
 	var names []string
 	for _, e := range entries {
@@ -615,6 +623,17 @@ esac
 	}
 	if lines := callLines(t, calls); len(lines) != 6 {
 		t.Errorf("llama-bench calls = %d, want 3 sustained runs then 3 depths:\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+}
+
+// A sustained test that failed before llama-bench ran (the model couldn't be
+// prepared) or whose result couldn't be written has no duration to give.
+func TestSustainedFailedLine(t *testing.T) {
+	if got, want := sustainedFailedLine(""), "Sustained test: failed (no result saved)."; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got, want := sustainedFailedLine("12 seconds"), "Sustained test: failed after 12 seconds (no result saved)."; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

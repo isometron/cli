@@ -175,7 +175,9 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		notes = append(notes, otherServerNote(servers))
 	}
 	failed := false
+	// The summary's sustained line: the result, or that the test failed.
 	var sustainedLine string
+	sustainedSaved := false
 	if runSustained {
 		file, line, ok := sustained(ctx, o, machine, build, benchPath, sustainedModel, scrubber, stdout, stderr)
 		if ctx.Err() != nil {
@@ -189,7 +191,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		if file != "" {
 			written = append(written, file)
 		}
-		sustainedLine = line
+		sustainedLine, sustainedSaved = line, ok
 	}
 	for _, m := range models {
 		path, err := prepareModel(ctx, m, o.modelsDir, stdout)
@@ -260,7 +262,9 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		rows = append(rows, row)
 	}
 
-	if len(rows) > 0 || sustainedLine != "" {
+	// Without models or a sustained result there is no summary, and a
+	// failed sustained test has already said so.
+	if len(rows) > 0 || sustainedSaved {
 		fmt.Fprintln(stdout)
 		if len(rows) > 0 {
 			fmt.Fprint(stdout, summary.Table(machine, build, rows))
@@ -307,8 +311,9 @@ func sustainedModelFor(o runOptions, machine hw.Machine, stdout io.Writer) (spec
 }
 
 // sustained runs the sustained test (after the cool-down) and writes its
-// result file. It returns the file written ("" if none), the summary line
-// ("" if none), and false when it failed. The caller checks ctx for Ctrl-C.
+// result file. It returns the file written ("" if none), the summary line,
+// and false when it failed, when the summary line says so ("" when
+// interrupted). The caller checks ctx for Ctrl-C.
 func sustained(ctx context.Context, o runOptions, machine hw.Machine, build bench.Build, benchPath string, m spec.Model, sc result.Scrubber, stdout, stderr io.Writer) (file, line string, ok bool) {
 	path, err := prepareModel(ctx, m, o.modelsDir, stdout)
 	if ctx.Err() != nil {
@@ -316,7 +321,7 @@ func sustained(ctx context.Context, o runOptions, machine hw.Machine, build benc
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "sustained test: %s: %v\n", m.ID, err)
-		return "", "", false
+		return "", sustainedFailedLine(""), false
 	}
 	fmt.Fprintf(stdout, "Sustained test: cooling down (%d s)\n", int(bench.Cooldown.Seconds()))
 	if bench.Sleep(ctx, bench.Cooldown) != nil {
@@ -341,17 +346,26 @@ func sustained(ctx context.Context, o runOptions, machine hw.Machine, build benc
 		ran := time.Duration(st.DurationS * float64(time.Second))
 		fmt.Fprintf(stderr, "Sustained test failed after %s: %s. No sustained result was saved, because the spec measures 10 minutes. The models will still be measured.\n",
 			elapsedWords(ran), strings.TrimRight(err.Error(), ". "))
-		return "", "", false
+		return "", sustainedFailedLine(elapsedWords(ran)), false
 	}
 	r := result.NewSustained(machine, m, build, st, sc, started)
 	file, err = result.WriteSustained(r, o.out)
 	if err != nil {
 		fmt.Fprintf(stderr, "sustained test: writing result: %v\n", err)
-		return "", "", false
+		return "", sustainedFailedLine(""), false
 	}
 	line = summary.SustainedLine(st)
 	fmt.Fprintf(stdout, "%s; saved %s\n", line, file)
 	return file, line, true
+}
+
+// sustainedFailedLine is the summary's line for a failed sustained test,
+// with how long it ran when it got that far ("" otherwise).
+func sustainedFailedLine(ran string) string {
+	if ran == "" {
+		return "Sustained test: failed (no result saved)."
+	}
+	return "Sustained test: failed after " + ran + " (no result saved)."
 }
 
 // runNotes are the warnings about one model repeated under the summary table,
