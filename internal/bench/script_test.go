@@ -1,19 +1,33 @@
 package bench
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // sourceScript runs body in bash after loading rented-gpu.sh's functions
-// (ISOMETRON_SOURCE_ONLY makes it stop before doing anything).
+// (ISOMETRON_SOURCE_ONLY makes it stop before doing anything). It reads the
+// script first so Go's test cache counts it as an input: an edit to the
+// script alone re-runs these tests. A body that hangs is killed after a
+// minute.
 func sourceScript(t *testing.T, body string, stdin string, env ...string) (string, error) {
 	t.Helper()
-	script, _ := filepath.Abs("../../scripts/rented-gpu.sh")
-	cmd := exec.Command("bash", "-c", `ISOMETRON_SOURCE_ONLY=1 . "$0" && `+body, script)
+	script, err := filepath.Abs("../../scripts/rented-gpu.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(script); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "-c", `ISOMETRON_SOURCE_ONLY=1 . "$0" && `+body, script)
+	cmd.WaitDelay = time.Second
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
@@ -154,6 +168,88 @@ func TestHostRecordHasCPUQuota(t *testing.T) {
 		}
 		if !strings.Contains(out, "cgroup_cpu_limit (/sys/fs/cgroup/lxc.payload.(host removed)/cpu.max): 800000 100000\n") {
 			t.Errorf("the quota on the cgroup path was lost or not masked:\n%s", out)
+		}
+	})
+	// A hostname with a run of 12 or more hex digits: the hostname is masked
+	// before the ID pattern, or part of it would be left (review of #44).
+	t.Run("hostname with a hex run", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, map[string]string{
+			"sys/fs/cgroup/lxc.payload.node-abcdef012345x/cpu.max": "800000 100000\n",
+			"proc/self/cgroup": "0::/lxc.payload.node-abcdef012345x/init.scope\n",
+		})
+		out, err := sourceScript(t, `cgroup_limits "$ROOT" node-abcdef012345x`, "", "ROOT="+root)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, want := range []string{
+			"proc_self_cgroup: 0::/lxc.payload.(host removed)/init.scope\n",
+			"cgroup_cpu_limit (/sys/fs/cgroup/lxc.payload.(host removed)/cpu.max): 800000 100000\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("host record lacks %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "node-") || strings.Contains(out, "id removed") {
+			t.Errorf("part of the hostname was saved:\n%s", out)
+		}
+	})
+	// systemd-nspawn's cgroup is the systemd-escaped machine name ("-" is
+	// "\x2d"), so the escaped hostname is masked too, in full and before its
+	// first dot (review of #44).
+	t.Run("systemd-escaped hostname in the cgroup path", func(t *testing.T) {
+		for _, c := range []struct{ host, name string }{
+			{"gpu-box", "gpu-box"},
+			{"gpu-box.lab.example", "gpu-box.lab.example"},
+			{"gpu-box.lab.example", "gpu-box"},
+		} {
+			host, esc := c.host, strings.ReplaceAll(c.name, "-", `\x2d`)
+			root := t.TempDir()
+			write(t, root, map[string]string{
+				"sys/fs/cgroup/machine.slice/machine-" + esc + ".scope/cpu.max": "800000 100000\n",
+				"proc/self/cgroup": "0::/machine.slice/machine-" + esc + ".scope\n",
+			})
+			out, err := sourceScript(t, `cgroup_limits "$ROOT" "$HOST"`, "", "ROOT="+root, "HOST="+host)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			for _, want := range []string{
+				"proc_self_cgroup: 0::/machine.slice/machine-(host removed).scope\n",
+				"cgroup_cpu_limit (/sys/fs/cgroup/machine.slice/machine-(host removed).scope/cpu.max): 800000 100000\n",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("host %s: host record lacks %q:\n%s", host, want, out)
+				}
+			}
+			if strings.Contains(out, "gpu") || strings.Contains(out, "box") {
+				t.Errorf("host %s: the hostname was saved:\n%s", host, out)
+			}
+		}
+	})
+	// A cgroup path that is not absolute or goes up with ".." (a cgroup
+	// outside the namespace's root) reads no cpu.max: without the guards
+	// these would read files outside /sys/fs/cgroup (and a relative path
+	// would never reach the root, so cgroup_levels would loop until
+	// sourceScript's timeout) (review of #44).
+	t.Run("cgroup path outside the cgroup root", func(t *testing.T) {
+		for _, line := range []string{"0::/../x", "0::x/y"} {
+			root := t.TempDir()
+			write(t, root, map[string]string{
+				"sys/fs/cgroup/cpu.max":    "max 100000\n",
+				"sys/fs/x/cpu.max":         "111111 100000\n",
+				"sys/fs/cpu.max":           "222222 100000\n",
+				"sys/fs/cgroupx/y/cpu.max": "333333 100000\n",
+				"proc/self/cgroup":         line + "\n",
+			})
+			out, err := sourceScript(t, `cgroup_limits "$ROOT" box`, "", "ROOT="+root)
+			if err != nil {
+				t.Fatalf("%s: %v\n%s", line, err, out)
+			}
+			for _, v := range []string{"111111", "222222", "333333"} {
+				if strings.Contains(out, v) {
+					t.Errorf("%s: read a cpu.max outside /sys/fs/cgroup (%s):\n%s", line, v, out)
+				}
+			}
 		}
 	})
 	// A cgroup v2 container sharing the host's cgroup namespace: the root

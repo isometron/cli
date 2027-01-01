@@ -103,19 +103,22 @@ cgroup_levels() {
 	done
 }
 
-# mask_ids prints $1 with container and pod IDs removed (UUIDs and runs of 12
-# or more hex digits; a container's hostname is often its ID) and the
-# hostname $2 removed, in full and before its first dot (LXC, LXD and
-# systemd-nspawn name the cgroup after the container).
+# mask_ids prints $1 with the hostname $2 removed, in full and before its
+# first dot, as is and systemd-escaped ("-" as "\x2d") (LXC, LXD and
+# systemd-nspawn name the cgroup after the container), then container and
+# pod IDs removed (UUIDs and runs of 12 or more hex digits; a container's
+# hostname is often its ID). The hostname goes first, so a hex run inside it
+# can't leave the rest of it behind.
 mask_ids() {
-	local s host="$2"
-	s=$(printf '%s\n' "$1" |
-		sed -E 's/[0-9a-fA-F]{8}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{12}/(id removed)/g; s/[0-9a-fA-F]{12,}/(id removed)/g')
+	local s="$1" host="$2" esc name
 	if [ -n "$host" ]; then
-		s=${s//"$host"/(host removed)}
-		s=${s//"${host%%.*}"/(host removed)}
+		esc=$(printf '%s\n' "$host" | sed 's/-/\\x2d/g')
+		for name in "$host" "${host%%.*}" "$esc" "${esc%%.*}"; do
+			if [ -n "$name" ]; then s=${s//"$name"/(host removed)}; fi
+		done
 	fi
-	printf '%s\n' "$s"
+	printf '%s\n' "$s" |
+		sed -E 's/[0-9a-fA-F]{8}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{12}/(id removed)/g; s/[0-9a-fA-F]{12,}/(id removed)/g'
 }
 
 # unpack_llama extracts llama.cpp's release archive and its CUDA runtime into
