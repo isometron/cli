@@ -609,8 +609,8 @@ esac
 	// after the table, before "Results saved to".
 	so := stdout.String()
 	line := "\nSustained test: failed after 9 minutes 12 seconds (no result saved).\n"
-	table, at, saved := strings.Index(so, "qwen3-4b: done in"), strings.Index(so, line), strings.Index(so, "Results saved to")
-	if at < 0 || at < table || saved < at || strings.Count(so, "Sustained test: failed") != 1 {
+	table, at, saved := strings.Index(so, " · spec v"), strings.Index(so, line), strings.Index(so, "Results saved to")
+	if table < 0 || at < table || saved < at || strings.Count(so, "Sustained test: failed") != 1 {
 		t.Errorf("want %q once under the summary:\n%s", line, so)
 	}
 	entries, _ := os.ReadDir(out)

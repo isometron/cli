@@ -312,8 +312,8 @@ func sustainedModelFor(o runOptions, machine hw.Machine, stdout io.Writer) (spec
 
 // sustained runs the sustained test (after the cool-down) and writes its
 // result file. It returns the file written ("" if none), the summary line,
-// and false when it failed, when the summary line says so ("" when
-// interrupted). The caller checks ctx for Ctrl-C.
+// and ok. ok is false when it failed; line is then the failure line, or ""
+// when interrupted (the caller checks ctx for Ctrl-C).
 func sustained(ctx context.Context, o runOptions, machine hw.Machine, build bench.Build, benchPath string, m spec.Model, sc result.Scrubber, stdout, stderr io.Writer) (file, line string, ok bool) {
 	path, err := prepareModel(ctx, m, o.modelsDir, stdout)
 	if ctx.Err() != nil {
