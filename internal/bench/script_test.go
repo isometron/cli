@@ -138,8 +138,9 @@ func TestHostRecordHasCPUQuota(t *testing.T) {
 	t.Run("hostname in the cgroup path", func(t *testing.T) {
 		root := t.TempDir()
 		write(t, root, map[string]string{
-			"sys/fs/cgroup/cpu.max": "max 100000\n",
-			"proc/self/cgroup":      "0::/lxc.payload.gpubox7/init.scope\n",
+			"sys/fs/cgroup/cpu.max":                     "max 100000\n",
+			"sys/fs/cgroup/lxc.payload.gpubox7/cpu.max": "800000 100000\n",
+			"proc/self/cgroup":                          "0::/lxc.payload.gpubox7/init.scope\n",
 		})
 		out, err := sourceScript(t, `cgroup_limits "$ROOT" gpubox7.lab.example`, "", "ROOT="+root)
 		if err != nil {
@@ -150,6 +151,45 @@ func TestHostRecordHasCPUQuota(t *testing.T) {
 		}
 		if !strings.Contains(out, "proc_self_cgroup: 0::/lxc.payload.(host removed)/init.scope") {
 			t.Errorf("the cgroup line was lost:\n%s", out)
+		}
+		if !strings.Contains(out, "cgroup_cpu_limit (/sys/fs/cgroup/lxc.payload.(host removed)/cpu.max): 800000 100000\n") {
+			t.Errorf("the quota on the cgroup path was lost or not masked:\n%s", out)
+		}
+	})
+	// A cgroup v2 container sharing the host's cgroup namespace: the root
+	// says max, and the quota is on the container's own cgroup, whose path
+	// holds the pod and container IDs (review, v0.4.1).
+	t.Run("cgroup v2, quota on the cgroup path", func(t *testing.T) {
+		root := t.TempDir()
+		path := "/kubepods/pod" + pod + "/" + ctr
+		write(t, root, map[string]string{
+			"sys/fs/cgroup/cpu.max":             "max 100000\n",
+			"sys/fs/cgroup/kubepods/cpu.max":    "max 100000\n",
+			"sys/fs/cgroup" + path + "/cpu.max": "400000 100000\n",
+			"sys/fs/cgroup/elsewhere/cpu.max":   "100000 100000\n",
+			"proc/self/cgroup":                  "0::" + path + "\n",
+		})
+		out, err := sourceScript(t, `cgroup_limits "$ROOT" box`, "", "ROOT="+root)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, want := range []string{
+			"cgroup_cpu_limit (/sys/fs/cgroup/cpu.max): max 100000\n",
+			"cgroup_cpu_limit (/sys/fs/cgroup/kubepods/pod(id removed)/(id removed)/cpu.max): 400000 100000\n",
+			"cgroup_cpu_limit (/sys/fs/cgroup/kubepods/cpu.max): max 100000\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("host record lacks %q:\n%s", want, out)
+			}
+		}
+		// The pod's level has no cpu.max: no line for it.
+		if strings.Contains(out, "pod(id removed)/cpu.max") {
+			t.Errorf("host record has a line for a missing cpu.max:\n%s", out)
+		}
+		for _, secret := range []string{ctr[:12], pod[:8], root, "elsewhere"} {
+			if strings.Contains(out, secret) {
+				t.Errorf("host record contains %q:\n%s", secret, out)
+			}
 		}
 	})
 	t.Run("cgroup v2", func(t *testing.T) {
@@ -180,10 +220,12 @@ func TestHostRecordHasCPUQuota(t *testing.T) {
 		root := t.TempDir()
 		path := "/kubepods/burstable/pod" + pod + "/" + ctr
 		write(t, root, map[string]string{
-			"sys/fs/cgroup/memory/memory.limit_in_bytes":  "85899345920\n",
-			"sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us":  "2720000\n",
-			"sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us": "100000\n",
-			"proc/self/cgroup":                            "12:memory:" + path + "\n4:cpu,cpuacct:" + path + "\n1:name=systemd:" + path + "\n",
+			"sys/fs/cgroup/memory/memory.limit_in_bytes":              "85899345920\n",
+			"sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us":              "2720000\n",
+			"sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us":             "100000\n",
+			"sys/fs/cgroup/cpu,cpuacct" + path + "/cpu.cfs_quota_us":  "400000\n",
+			"sys/fs/cgroup/cpu,cpuacct" + path + "/cpu.cfs_period_us": "100000\n",
+			"proc/self/cgroup": "12:memory:" + path + "\n4:cpu,cpuacct:" + path + "\n1:name=systemd:" + path + "\n",
 		})
 		out, err := sourceScript(t, `cgroup_limits "$ROOT"`, "", "ROOT="+root)
 		if err != nil {
@@ -193,6 +235,8 @@ func TestHostRecordHasCPUQuota(t *testing.T) {
 			"cgroup_memory_limit (/sys/fs/cgroup/memory/memory.limit_in_bytes): 85899345920\n",
 			"cgroup_cpu_limit (/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us): 2720000\n",
 			"cgroup_cpu_limit (/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us): 100000\n",
+			"cgroup_cpu_limit (/sys/fs/cgroup/cpu,cpuacct/kubepods/burstable/pod(id removed)/(id removed)/cpu.cfs_quota_us): 400000\n",
+			"cgroup_cpu_limit (/sys/fs/cgroup/cpu,cpuacct/kubepods/burstable/pod(id removed)/(id removed)/cpu.cfs_period_us): 100000\n",
 			"proc_self_cgroup: 4:cpu,cpuacct:/kubepods/burstable/pod(id removed)/(id removed)\n",
 		} {
 			if !strings.Contains(out, want) {

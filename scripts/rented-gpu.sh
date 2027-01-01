@@ -43,39 +43,79 @@ redact_host_record() {
 # cgroup_limits prints the container's memory and CPU limits, each with the
 # file it came from (cgroup v2 memory.max and cpu.max; v1 memory.limit_in_bytes
 # and cpu.cfs_quota_us / cpu.cfs_period_us), and the process's cgroup v2 and
-# v1 cpu lines from /proc/self/cgroup, with container and pod IDs removed (a
-# container's hostname is often its ID) and the machine's hostname removed
-# (LXC, LXD and systemd-nspawn name the cgroup after the container). $1 is a
-# root folder for tests, empty on a real host; $2 is the hostname for tests.
-# Files that aren't there are left out.
+# v1 cpu lines from /proc/self/cgroup. A CPU quota can also sit on the
+# process's own cgroup or a parent (a container sharing the host's cgroup
+# namespace), so it also prints each cpu.max along the v2 path and each cfs
+# quota / period along the v1 cpu path, from the process's cgroup up to (not
+# including) the root. Paths are masked with mask_ids. $1 is a root folder
+# for tests, empty on a real host; $2 is the hostname for tests. Files that
+# aren't there are left out.
 cgroup_limits() {
-	local root="${1:-}" host="${2:-$(hostname 2>/dev/null || true)}" f d line
+	local root="${1:-}" host="${2:-$(hostname 2>/dev/null || true)}" f d p line v2="" v1=""
 	for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
 		if [ -r "$root$f" ]; then echo "cgroup_memory_limit ($f): $(cat "$root$f")"; fi
 	done
+	if [ -r "$root/proc/self/cgroup" ]; then
+		v2=$(awk '/^0::/ { sub(/^0::/, ""); p = $0 } END { print p }' "$root/proc/self/cgroup")
+		v1=$(awk -F: '("," $2 ",") ~ /,cpu,/ { sub(/^[^:]*:[^:]*:/, ""); p = $0 } END { print p }' "$root/proc/self/cgroup")
+	fi
 	f=/sys/fs/cgroup/cpu.max
 	if [ -r "$root$f" ]; then echo "cgroup_cpu_limit ($f): $(cat "$root$f")"; fi
+	while IFS= read -r p; do
+		f="/sys/fs/cgroup$p/cpu.max"
+		if [ -r "$root$f" ]; then echo "cgroup_cpu_limit ($(mask_ids "$f" "$host")): $(cat "$root$f")"; fi
+	done < <(cgroup_levels "$v2")
 	for d in /sys/fs/cgroup/cpu /sys/fs/cgroup/cpu,cpuacct; do
 		if [ -r "$root$d/cpu.cfs_quota_us" ]; then
 			for f in "$d/cpu.cfs_quota_us" "$d/cpu.cfs_period_us"; do
 				if [ -r "$root$f" ]; then echo "cgroup_cpu_limit ($f): $(cat "$root$f")"; fi
 			done
+			while IFS= read -r p; do
+				for f in "$d$p/cpu.cfs_quota_us" "$d$p/cpu.cfs_period_us"; do
+					if [ -r "$root$f" ]; then echo "cgroup_cpu_limit ($(mask_ids "$f" "$host")): $(cat "$root$f")"; fi
+				done
+			done < <(cgroup_levels "$v1")
 			break
 		fi
 	done
 	if [ -r "$root/proc/self/cgroup" ]; then
 		awk -F: '($1 == "0" && $2 == "") || ("," $2 ",") ~ /,cpu,/ { print "proc_self_cgroup: " $0 }' "$root/proc/self/cgroup" |
-			sed -E 's/[0-9a-fA-F]{8}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{12}/(id removed)/g; s/[0-9a-fA-F]{12,}/(id removed)/g' |
 			while IFS= read -r line; do
-				# The full name first, then the short one (before the first dot).
-				if [ -n "$host" ]; then
-					line=${line//"$host"/(host removed)}
-					line=${line//"${host%%.*}"/(host removed)}
-				fi
-				printf '%s\n' "$line"
+				mask_ids "$line" "$host"
 			done
 	fi
 	return 0
+}
+
+# cgroup_levels prints a cgroup path from /proc/self/cgroup and each of its
+# parents, deepest first, leaving out the root: "/a/b" prints "/a/b" and
+# "/a". It prints nothing for the root, or for a path that is not absolute or
+# contains "..", as a cgroup outside the namespace's root shows.
+cgroup_levels() {
+	local p
+	p=$(printf '%s' "$1" | tr -s /)
+	case "$p" in /*) ;; *) return 0 ;; esac
+	case "$p/" in */../*) return 0 ;; esac
+	p=${p%/}
+	while [ -n "$p" ]; do
+		printf '%s\n' "$p"
+		p=${p%/*}
+	done
+}
+
+# mask_ids prints $1 with container and pod IDs removed (UUIDs and runs of 12
+# or more hex digits; a container's hostname is often its ID) and the
+# hostname $2 removed, in full and before its first dot (LXC, LXD and
+# systemd-nspawn name the cgroup after the container).
+mask_ids() {
+	local s host="$2"
+	s=$(printf '%s\n' "$1" |
+		sed -E 's/[0-9a-fA-F]{8}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{4}[-_][0-9a-fA-F]{12}/(id removed)/g; s/[0-9a-fA-F]{12,}/(id removed)/g')
+	if [ -n "$host" ]; then
+		s=${s//"$host"/(host removed)}
+		s=${s//"${host%%.*}"/(host removed)}
+	fi
+	printf '%s\n' "$s"
 }
 
 # unpack_llama extracts llama.cpp's release archive and its CUDA runtime into
