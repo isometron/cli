@@ -15,11 +15,11 @@ import (
 //
 // The CPUs it may use are the smaller of a container's CPU quota (cgroup v2
 // cpu.max or v1 cpu.cfs_quota_us / cpu.cfs_period_us, the smallest along its
-// cgroup path, floored to whole CPUs and at least 1) and the CPUs in its affinity mask (affinity: Go's
-// runtime.NumCPU reflects it on Linux). llama.cpp's default is the host's
-// physical cores (see defaultThreads), which in a container can be many more
-// than its quota. macOS has neither limit, so it is never capped. readFile is
-// os.ReadFile outside tests.
+// cgroup path, floored to whole CPUs and at least 1) and the CPUs in its
+// affinity mask (affinity: Go's runtime.NumCPU reflects it on Linux).
+// llama.cpp's default is the host's physical cores (see defaultThreads),
+// which in a container can be many more than its quota. macOS has neither
+// limit, so it is never capped. readFile is os.ReadFile outside tests.
 func CPULimit(goos string, readFile func(string) ([]byte, error), affinity int) int {
 	if goos != "linux" {
 		return 0
