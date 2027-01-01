@@ -284,6 +284,47 @@ func TestCPULimitSmallestAlongPathV1(t *testing.T) {
 	}
 }
 
+// Both a cgroup v2 cpu.max and v1 cfs files: the smaller quota wins
+// (ruling 1, v0.4.1). A hybrid host (systemd's v2 hierarchy alongside v1
+// controllers) lists a "0::/user.slice/…" line next to the v1 cpu line; the
+// v1 quota on the container's cgroup is found.
+func TestCPULimitV2AndV1Together(t *testing.T) {
+	host := topology(1, 64, 2, nil)
+	const m = "/sys/fs/cgroup/cpu,cpuacct"
+	const id = "4f1c2b9a8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a"
+	both := func(v2, v1 string) map[string]string {
+		return with(host,
+			"/sys/fs/cgroup/cpu.max", v2,
+			m+"/cpu.cfs_quota_us", v1, m+"/cpu.cfs_period_us", "100000\n")
+	}
+	hybrid := func(v2, v1 string) map[string]string {
+		return with(host,
+			"/proc/self/cgroup", "12:memory:/docker/"+id+"\n4:cpu,cpuacct:/docker/"+id+"\n1:name=systemd:/docker/"+id+"\n0::/user.slice/user-1000.slice/session-3.scope\n",
+			"/sys/fs/cgroup/user.slice/cpu.max", v2,
+			m+"/cpu.cfs_quota_us", "-1\n", m+"/cpu.cfs_period_us", "100000\n",
+			m+"/docker/"+id+"/cpu.cfs_quota_us", v1, m+"/docker/"+id+"/cpu.cfs_period_us", "100000\n")
+	}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  int
+	}{
+		{"v2 8, v1 4: v1 wins", both("800000 100000\n", "400000\n"), 4},
+		{"v2 4, v1 8: v2 wins", both("400000 100000\n", "800000\n"), 4},
+		{"v2 max, v1 6", both("max 100000\n", "600000\n"), 6},
+		{"v2 6, v1 -1", both("600000 100000\n", "-1\n"), 6},
+		{"hybrid host: v1 quota on the docker cgroup", hybrid("max 100000\n", "400000\n"), 4},
+		{"hybrid host: a smaller v2 quota on user.slice", hybrid("200000 100000\n", "400000\n"), 2},
+		{"hybrid host: no quota anywhere", hybrid("max 100000\n", "-1\n"), 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CPULimit("linux", files(c.files), 128); got != c.want {
+				t.Errorf("CPULimit = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
 // An unreadable, empty or garbled /proc/self/cgroup falls back to today's
 // fixed paths (/sys/fs/cgroup/cpu.max, then /sys/fs/cgroup/cpu/...), with no
 // crash and no read outside /sys/fs/cgroup.
